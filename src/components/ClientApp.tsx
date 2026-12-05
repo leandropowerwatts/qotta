@@ -163,7 +163,7 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
               <input
                 type="tel"
                 inputMode="tel"
-                placeholder="(15) 98807-9550"
+                placeholder="(00) 00000-0000"
                 value={fmtPhone(phone)}
                 onChange={(e) => setPhone(onlyDigits(e.target.value))}
                 required

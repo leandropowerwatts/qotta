@@ -200,7 +200,7 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
             </label>
             <label className="field">
               <span>WhatsApp da empresa (com DDD)</span>
-              <input type="tel" placeholder="(15) 98807-9550" value={fmtPhone(whatsapp)} onChange={(e) => setWhatsapp(onlyDigits(e.target.value))} required />
+              <input type="tel" placeholder="(00) 00000-0000" value={fmtPhone(whatsapp)} onChange={(e) => setWhatsapp(onlyDigits(e.target.value))} required />
             </label>
             <label className="field">
               <span>Categoria</span>
