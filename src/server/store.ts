@@ -510,6 +510,7 @@ CREATE TABLE IF NOT EXISTS qotta_requests (
   id TEXT PRIMARY KEY, client_id TEXT NOT NULL, client_name TEXT NOT NULL,
   client_whatsapp TEXT NOT NULL, category_id TEXT NOT NULL, scope TEXT NOT NULL,
   state TEXT, city TEXT, description TEXT NOT NULL DEFAULT '', photo TEXT,
+  dismissed_by JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS qotta_quotes (
@@ -517,8 +518,16 @@ CREATE TABLE IF NOT EXISTS qotta_quotes (
   supplier_id TEXT NOT NULL, supplier_name TEXT NOT NULL,
   supplier_whatsapp TEXT NOT NULL, price_cents INTEGER NOT NULL,
   lead_time_days INTEGER NOT NULL, payment TEXT NOT NULL,
-  message TEXT, photo TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  message TEXT, photo TEXT, supplier_city TEXT, supplier_state TEXT,
+  hidden_from_client BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Migração para bancos já criados antes dessas colunas existirem
+-- (CREATE TABLE IF NOT EXISTS não altera tabelas existentes).
+ALTER TABLE qotta_requests ADD COLUMN IF NOT EXISTS dismissed_by JSONB;
+ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_city TEXT;
+ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_state TEXT;
+ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS hidden_from_client BOOLEAN NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS qotta_settings (
   key TEXT PRIMARY KEY, value JSONB NOT NULL
 );
@@ -628,12 +637,16 @@ class PostgresStore implements Store {
         categoryId: r.category_id as string, scope: r.scope as Scope,
         state: (r.state as string) || undefined, city: (r.city as string) || undefined,
         description: r.description as string, photo: (r.photo as string) || undefined,
+        dismissedBy: Array.isArray(r.dismissed_by) ? (r.dismissed_by as string[]) : undefined,
         createdAt: new Date(r.created_at as string).toISOString(),
       })),
       quotes: quo.rows.map((q: Record<string, unknown>) => ({
         id: q.id as string, requestId: q.request_id as string,
         supplierId: q.supplier_id as string, supplierName: q.supplier_name as string,
         supplierWhatsapp: q.supplier_whatsapp as string,
+        supplierCity: (q.supplier_city as string) || undefined,
+        supplierState: (q.supplier_state as string) || undefined,
+        hiddenFromClient: q.hidden_from_client === true ? true : undefined,
         priceCents: q.price_cents as number, leadTimeDays: q.lead_time_days as number,
         payment: q.payment as string, message: (q.message as string) || undefined,
         photo: (q.photo as string) || undefined,
@@ -665,20 +678,23 @@ class PostgresStore implements Store {
             scope = EXCLUDED.scope, status = EXCLUDED.status, access_code = EXCLUDED.access_code`;
       }
       for (const r of data.requests) {
-        await client.sql`INSERT INTO qotta_requests (id,client_id,client_name,client_whatsapp,category_id,scope,state,city,description,photo,created_at)
-          VALUES (${r.id},${r.clientId},${r.clientName},${r.clientWhatsapp},${r.categoryId},${r.scope},${r.state ?? null},${r.city ?? null},${r.description},${r.photo ?? null},${r.createdAt})
+        await client.sql`INSERT INTO qotta_requests (id,client_id,client_name,client_whatsapp,category_id,scope,state,city,description,photo,dismissed_by,created_at)
+          VALUES (${r.id},${r.clientId},${r.clientName},${r.clientWhatsapp},${r.categoryId},${r.scope},${r.state ?? null},${r.city ?? null},${r.description},${r.photo ?? null},${r.dismissedBy ? JSON.stringify(r.dismissedBy) : null}::jsonb,${r.createdAt})
           ON CONFLICT (id) DO UPDATE SET client_name = EXCLUDED.client_name,
             client_whatsapp = EXCLUDED.client_whatsapp, category_id = EXCLUDED.category_id,
             scope = EXCLUDED.scope, state = EXCLUDED.state, city = EXCLUDED.city,
-            description = EXCLUDED.description, photo = EXCLUDED.photo`;
+            description = EXCLUDED.description, photo = EXCLUDED.photo,
+            dismissed_by = EXCLUDED.dismissed_by`;
       }
       for (const q of data.quotes) {
-        await client.sql`INSERT INTO qotta_quotes (id,request_id,supplier_id,supplier_name,supplier_whatsapp,price_cents,lead_time_days,payment,message,photo,created_at)
-          VALUES (${q.id},${q.requestId},${q.supplierId},${q.supplierName},${q.supplierWhatsapp},${q.priceCents},${q.leadTimeDays},${q.payment},${q.message ?? null},${q.photo ?? null},${q.createdAt})
+        await client.sql`INSERT INTO qotta_quotes (id,request_id,supplier_id,supplier_name,supplier_whatsapp,price_cents,lead_time_days,payment,message,photo,supplier_city,supplier_state,hidden_from_client,created_at)
+          VALUES (${q.id},${q.requestId},${q.supplierId},${q.supplierName},${q.supplierWhatsapp},${q.priceCents},${q.leadTimeDays},${q.payment},${q.message ?? null},${q.photo ?? null},${q.supplierCity ?? null},${q.supplierState ?? null},${q.hiddenFromClient ?? false},${q.createdAt})
           ON CONFLICT (id) DO UPDATE SET supplier_name = EXCLUDED.supplier_name,
             supplier_whatsapp = EXCLUDED.supplier_whatsapp, price_cents = EXCLUDED.price_cents,
             lead_time_days = EXCLUDED.lead_time_days, payment = EXCLUDED.payment,
-            message = EXCLUDED.message, photo = EXCLUDED.photo`;
+            message = EXCLUDED.message, photo = EXCLUDED.photo,
+            supplier_city = EXCLUDED.supplier_city, supplier_state = EXCLUDED.supplier_state,
+            hidden_from_client = EXCLUDED.hidden_from_client`;
       }
       const adminValue = data.settings.adminCodeHash
         ? { hash: data.settings.adminCodeHash, salt: data.settings.adminCodeSalt }
