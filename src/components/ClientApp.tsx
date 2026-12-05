@@ -44,6 +44,8 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
 
   // Exclusão de orçamento recebido (some só da lista do cliente)
   const [deletingQuote, setDeletingQuote] = useState<string | null>(null);
+  // Exclusão de pedido sem resposta (remove o pedido por completo)
+  const [deletingRequest, setDeletingRequest] = useState<string | null>(null);
 
   /** Quantos fornecedores ativos há na categoria (0 = ninguém para responder ainda). */
   const activeSuppliersOf = (id: string) =>
@@ -89,6 +91,21 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
       setError(err instanceof Error ? err.message : 'Não consegui excluir o orçamento.');
     } finally {
       setDeletingQuote(null);
+    }
+  }
+
+  async function deleteRequest(requestId: string) {
+    if (!client) return;
+    if (!window.confirm('Excluir este pedido? Ele some da sua lista e os fornecedores não vão mais vê-lo.')) return;
+    setDeletingRequest(requestId);
+    try {
+      await api.deleteRequest(client.phone, requestId);
+      setRequests((rs) => rs.filter((r) => r.id !== requestId));
+      setOk('Pedido excluído.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui excluir o pedido.');
+    } finally {
+      setDeletingRequest(null);
     }
   }
 
@@ -351,15 +368,22 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
               {r.photo && <img className="photo-preview" src={r.photo} alt="Foto do pedido" />}
               <p>{r.description}</p>
               {(r.quotes || []).length === 0 && (
-                activeSuppliersOf(r.categoryId) === 0 ? (
-                  <div className="alert alert--warn">
-                    ⚠️ Ainda não há fornecedores ativos nessa categoria. Seu pedido fica
-                    aguardando — assim que um fornecedor se cadastrar, ele recebe seu
-                    pedido e responde aqui.
+                <>
+                  {activeSuppliersOf(r.categoryId) === 0 ? (
+                    <div className="alert alert--warn">
+                      ⚠️ Ainda não há fornecedores ativos nessa categoria. Seu pedido fica
+                      aguardando — assim que um fornecedor se cadastrar, ele recebe seu
+                      pedido e responde aqui.
+                    </div>
+                  ) : (
+                    <div className="alert alert--info">Aguardando orçamentos… os fornecedores vão responder aqui.</div>
+                  )}
+                  <div className="quote-actions">
+                    <button className="btn btn--ghost btn--sm" type="button" onClick={() => void deleteRequest(r.id)} disabled={deletingRequest === r.id}>
+                      {deletingRequest === r.id ? 'Excluindo…' : '🗑️ Excluir pedido'}
+                    </button>
                   </div>
-                ) : (
-                  <div className="alert alert--info">Aguardando orçamentos… os fornecedores vão responder aqui.</div>
-                )
+                </>
               )}
               {(r.quotes || []).map((q, i) => (
                 <div key={q.id} className={`quote-card${i === 0 ? ' quote-card--best' : ''}${q.inScope === false ? ' quote-card--out' : ''}`}>

@@ -25,7 +25,7 @@ type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void>;
  *  /api/supplier-feed, /api/suppliers-register, /api/admin,
  *  /api/admin-data, /api/admin-approve, /api/admin-reject,
  *  /api/admin-remove, /api/admin-resend, /api/dismiss-request,
- *  /api/delete-quote
+ *  /api/delete-quote, /api/delete-request
  */
 const loaders: Record<string, () => Promise<{ default: Handler }>> = {
   health: () => import('./_handlers/health.js'),
@@ -40,6 +40,7 @@ const loaders: Record<string, () => Promise<{ default: Handler }>> = {
   'suppliers-register': () => import('./_handlers/suppliers-register.js'),
   'dismiss-request': () => import('./_handlers/dismiss-request.js'),
   'delete-quote': () => import('./_handlers/delete-quote.js'),
+  'delete-request': () => import('./_handlers/delete-request.js'),
   admin: () => import('./_handlers/admin.js'),
   'admin-data': () => import('./_handlers/admin-data.js'),
   'admin-approve': () => import('./_handlers/admin-approve.js'),

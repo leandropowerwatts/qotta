@@ -199,6 +199,13 @@ export const api = {
       body: JSON.stringify({ phone, quoteId }),
     }),
 
+  /** Cliente exclui um pedido sem resposta (remove por completo). */
+  deleteRequest: (phone: string, requestId: string) =>
+    call<{ ok: boolean }>('/api/delete-request', {
+      method: 'POST',
+      body: JSON.stringify({ phone, requestId }),
+    }),
+
   adminStatus: () =>
     call<{ ok: boolean; isSet: boolean }>('/api/admin', {
       method: 'POST',

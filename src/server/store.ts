@@ -134,6 +134,8 @@ export interface Store {
   deleteCategory(id: string): Promise<void>;
   /** Remove um fornecedor por id (e os orçamentos dele). */
   deleteSupplier(id: string): Promise<void>;
+  /** Remove um pedido por id (e os orçamentos dele, se houver). */
+  deleteRequest(id: string): Promise<void>;
   /**
    * Cria o cliente se o telefone ainda não existir; se existir,
    * devolve o cliente existente (created: false). Atômico no Postgres
@@ -367,6 +369,10 @@ class MemoryStore implements Store {
     this.data.suppliers = this.data.suppliers.filter((s) => s.id !== id);
     this.data.quotes = this.data.quotes.filter((q) => q.supplierId !== id);
   }
+  async deleteRequest(id: string): Promise<void> {
+    this.data.requests = this.data.requests.filter((r) => r.id !== id);
+    this.data.quotes = this.data.quotes.filter((q) => q.requestId !== id);
+  }
   async createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }> {
     const existing = this.data.clients.find((c) => c.phone === client.phone);
     if (existing) return { client: existing, created: false };
@@ -462,6 +468,14 @@ class FileStore implements Store {
       const data = await this.load();
       data.suppliers = data.suppliers.filter((s) => s.id !== id);
       data.quotes = data.quotes.filter((q) => q.supplierId !== id);
+      await this.writeRaw(data);
+    });
+  }
+  async deleteRequest(id: string): Promise<void> {
+    return this.locked(async () => {
+      const data = await this.load();
+      data.requests = data.requests.filter((r) => r.id !== id);
+      data.quotes = data.quotes.filter((q) => q.requestId !== id);
       await this.writeRaw(data);
     });
   }
@@ -717,6 +731,13 @@ class PostgresStore implements Store {
     await this.withTx(async (client) => {
       await client.sql`DELETE FROM qotta_quotes WHERE supplier_id = ${id}`;
       await client.sql`DELETE FROM qotta_suppliers WHERE id = ${id}`;
+    });
+  }
+  async deleteRequest(id: string): Promise<void> {
+    await this.ensure();
+    await this.withTx(async (client) => {
+      await client.sql`DELETE FROM qotta_quotes WHERE request_id = ${id}`;
+      await client.sql`DELETE FROM qotta_requests WHERE id = ${id}`;
     });
   }
   async createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }> {
