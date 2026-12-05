@@ -23,6 +23,11 @@ import { createHash, randomBytes } from 'node:crypto';
 
 export type Scope = 'brasil' | 'estado' | 'cidade';
 export type SupplierStatus = 'pendente' | 'ativo' | 'recusado';
+/** Status do pagamento do plano escolhido no cadastro.
+ *  - 'nao-aplicavel': plano Gratuito (não há o que pagar).
+ *  - 'aguardando': plano pago escolhido, aguardando o comprovante.
+ *  - 'comprovante-enviado': o fornecedor anexou o comprovante. */
+export type PaymentStatus = 'nao-aplicavel' | 'aguardando' | 'comprovante-enviado';
 /** Plano do fornecedor: 'free' (gratuito), 'basic' (básico, pago 1)
  *  ou 'complete' (completo, pago 2).
  *  Visibilidade no feed (por categoria do fornecedor):
@@ -67,7 +72,25 @@ export interface Supplier {
    *  poder reenviar pelo WhatsApp; nunca exponha em resposta pública
    *  (só admin e o próprio fornecedor logado). */
   accessCode: string;
+  /** Comprovante de pagamento do plano (foto base64) — só planos pagos.
+   *  Fica salvo junto ao pedido de cadastro e aparece no Admin. */
+  receiptPhoto?: string;
+  /** Status do pagamento do plano escolhido no cadastro. */
+  paymentStatus?: PaymentStatus;
   createdAt: string;
+}
+
+/** Configurações dos planos, definidas pelo administrador
+ *  (valores, chave Pix e WhatsApp para envio do comprovante).
+ *  O plano Gratuito não tem valor. */
+export interface PlanSettings {
+  /** Valores em centavos (0 = ainda não definido). */
+  basicPriceCents: number;
+  completePriceCents: number;
+  /** Chave Pix do administrador para recebimento. */
+  pixKey: string;
+  /** WhatsApp do administrador (só dígitos) para envio do comprovante. */
+  adminWhatsapp: string;
 }
 
 export interface QuoteRequest {
@@ -112,6 +135,8 @@ export interface AdminSettings {
   /** Falhas de verificação por chave (admin / fornecedor:<id>).
    *  8 falhas em 15 min → bloqueio de 10 min. */
   failedAttempts: Record<string, { count: number; firstAt: number; lockedUntil?: number }>;
+  /** Configurações dos planos (valores, chave Pix, WhatsApp do admin). */
+  planSettings?: PlanSettings;
 }
 
 export interface StoreData {
@@ -548,6 +573,7 @@ CREATE TABLE IF NOT EXISTS qotta_suppliers (
   category_id TEXT NOT NULL, city TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
   scope TEXT NOT NULL DEFAULT 'cidade', status TEXT NOT NULL DEFAULT 'pendente',
   plan TEXT NOT NULL DEFAULT 'free',
+  receipt_photo TEXT, payment_status TEXT,
   access_code TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS qotta_requests (
@@ -569,6 +595,8 @@ CREATE TABLE IF NOT EXISTS qotta_quotes (
 -- Migração para bancos já criados antes dessas colunas existirem
 -- (CREATE TABLE IF NOT EXISTS não altera tabelas existentes).
 ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
+ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS receipt_photo TEXT;
+ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS payment_status TEXT;
 ALTER TABLE qotta_requests ADD COLUMN IF NOT EXISTS dismissed_by JSONB;
 ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_city TEXT;
 ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_state TEXT;
@@ -635,6 +663,8 @@ class PostgresStore implements Store {
       status: s.status as SupplierStatus,
       plan: s.plan === 'basic' || s.plan === 'complete' ? (s.plan as SupplierPlan) : 'free',
       accessCode: s.access_code as string,
+      receiptPhoto: (s.receipt_photo as string) || undefined,
+      paymentStatus: (s.payment_status as PaymentStatus) || undefined,
       createdAt: new Date(s.created_at as string).toISOString(),
     };
   }
@@ -660,6 +690,14 @@ class PostgresStore implements Store {
       }
       if (row.key === 'throttle') settings.failedAttempts = row.value || {};
       if (row.key === 'seeded') seeded = Boolean(row.value?.done);
+      if (row.key === 'plan-settings' && row.value) {
+        settings.planSettings = {
+          basicPriceCents: Number(row.value.basicPriceCents) || 0,
+          completePriceCents: Number(row.value.completePriceCents) || 0,
+          pixKey: String(row.value.pixKey || ''),
+          adminWhatsapp: String(row.value.adminWhatsapp || ''),
+        };
+      }
     }
     return {
       seeded,
@@ -678,6 +716,8 @@ class PostgresStore implements Store {
         status: s.status as SupplierStatus,
         plan: s.plan === 'basic' || s.plan === 'complete' ? (s.plan as SupplierPlan) : 'free',
         accessCode: s.access_code as string,
+        receiptPhoto: (s.receipt_photo as string) || undefined,
+        paymentStatus: (s.payment_status as PaymentStatus) || undefined,
         createdAt: new Date(s.created_at as string).toISOString(),
       })),
       requests: req.rows.map((r: Record<string, unknown>) => ({
@@ -720,11 +760,12 @@ class PostgresStore implements Store {
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone`;
       }
       for (const s of data.suppliers) {
-        await client.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,access_code,created_at)
-          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${supplierPlan(s)},${s.accessCode},${s.createdAt})
+        await client.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,receipt_photo,payment_status,access_code,created_at)
+          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${supplierPlan(s)},${s.receiptPhoto ?? null},${s.paymentStatus ?? null},${s.accessCode},${s.createdAt})
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, whatsapp = EXCLUDED.whatsapp,
             category_id = EXCLUDED.category_id, city = EXCLUDED.city, state = EXCLUDED.state,
             scope = EXCLUDED.scope, status = EXCLUDED.status, plan = EXCLUDED.plan,
+            receipt_photo = EXCLUDED.receipt_photo, payment_status = EXCLUDED.payment_status,
             access_code = EXCLUDED.access_code`;
       }
       for (const r of data.requests) {
@@ -752,6 +793,8 @@ class PostgresStore implements Store {
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('admin', ${JSON.stringify(adminValue)}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('throttle', ${JSON.stringify(data.settings.failedAttempts)}::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('plan-settings', ${JSON.stringify(data.settings.planSettings ?? null)}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('seeded', ${JSON.stringify({ done: data.seeded })}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
@@ -791,8 +834,8 @@ class PostgresStore implements Store {
     return this.withTx(async (tx) => {
       const found = await tx.sql`SELECT * FROM qotta_suppliers WHERE whatsapp = ${supplier.whatsapp} LIMIT 1`;
       if (found.rows.length > 0) return { supplier: this.mapSupplier(found.rows[0]), created: false };
-      await tx.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,access_code,created_at)
-        VALUES (${supplier.id},${supplier.name},${supplier.whatsapp},${supplier.categoryId},${supplier.city},${supplier.state},${supplier.scope},${supplier.status},${supplierPlan(supplier)},${supplier.accessCode},${supplier.createdAt})`;
+      await tx.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,receipt_photo,payment_status,access_code,created_at)
+        VALUES (${supplier.id},${supplier.name},${supplier.whatsapp},${supplier.categoryId},${supplier.city},${supplier.state},${supplier.scope},${supplier.status},${supplierPlan(supplier)},${supplier.receiptPhoto ?? null},${supplier.paymentStatus ?? null},${supplier.accessCode},${supplier.createdAt})`;
       return { supplier, created: true };
     });
   }

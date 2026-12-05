@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api, waLink, CATEGORY_ICONS } from '../lib/api';
-import type { Category, CategoryIcon, Supplier } from '../lib/api';
+import { api, brl, waLink, CATEGORY_ICONS } from '../lib/api';
+import type { Category, CategoryIcon, PlanSettings, Supplier } from '../lib/api';
 import { clearAdminCode, getAdminCode, setAdminCode } from '../lib/local';
 
 interface ApprovedCard {
@@ -15,6 +15,19 @@ interface ApprovedCard {
 type Plan = 'free' | 'basic' | 'complete';
 const PLAN_LABELS: Record<Plan, string> = { free: 'Gratuito', basic: 'Básico', complete: 'Completo' };
 const PLANS: Plan[] = ['free', 'basic', 'complete'];
+const PAYMENT_LABELS: Record<string, string> = {
+  'nao-aplicavel': 'Não se aplica (plano gratuito)',
+  aguardando: '⏳ Aguardando comprovante',
+  'comprovante-enviado': '📎 Comprovante enviado',
+};
+
+function centsToBrl(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', ',');
+}
+function brlToCents(v: string): number {
+  const n = parseFloat(v.replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(n) ? Math.max(0, Math.round(n * 100)) : 0;
+}
 
 export default function AdminApp() {
   const [isSet, setIsSet] = useState<boolean | null>(null);
@@ -32,6 +45,11 @@ export default function AdminApp() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [approved, setApproved] = useState<ApprovedCard | null>(null);
+
+  // Configurações dos planos (valores, chave Pix, WhatsApp do admin).
+  const [planSettings, setPlanSettings] = useState<PlanSettings | null>(null);
+  const [planForm, setPlanForm] = useState({ basic: '', complete: '', pixKey: '', adminWhatsapp: '' });
+  const [savingPlans, setSavingPlans] = useState(false);
 
   // Plano escolhido na aprovação de cada fornecedor pendente
   // (padrão: gratuito) e rascunho de troca de plano dos ativos.
@@ -52,6 +70,36 @@ export default function AdminApp() {
     const data = await api.adminData(adminCode);
     setSuppliers(Array.isArray(data.suppliers) ? data.suppliers : []);
     setCategories(Array.isArray(data.categories) ? data.categories : []);
+    if (data.planSettings) {
+      setPlanSettings(data.planSettings);
+      setPlanForm({
+        basic: centsToBrl(data.planSettings.basicPriceCents),
+        complete: centsToBrl(data.planSettings.completePriceCents),
+        pixKey: data.planSettings.pixKey || '',
+        adminWhatsapp: data.planSettings.adminWhatsapp || '',
+      });
+    }
+  }
+
+  async function savePlanSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setOk('');
+    setSavingPlans(true);
+    try {
+      const res = await api.savePlanSettings(code, {
+        basicPriceCents: brlToCents(planForm.basic),
+        completePriceCents: brlToCents(planForm.complete),
+        pixKey: planForm.pixKey.trim(),
+        adminWhatsapp: planForm.adminWhatsapp.replace(/\D/g, ''),
+      });
+      setPlanSettings(res.settings);
+      setOk('Configurações dos planos salvas — já valem para os próximos cadastros.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui salvar as configurações.');
+    } finally {
+      setSavingPlans(false);
+    }
   }
 
   // Se já havia código salvo, tenta entrar direto.
@@ -302,21 +350,65 @@ export default function AdminApp() {
       )}
 
       <div className="card">
+        <h2>💳 Planos e pagamento (Pix)</h2>
+        <p className="muted">Defina os valores dos planos pagos, a chave Pix para recebimento e o WhatsApp que recebe os comprovantes. O plano Gratuito não tem valor.</p>
+        <form onSubmit={savePlanSettings}>
+          <div className="row">
+            <label className="field">
+              <span>Plano Básico — valor (R$)</span>
+              <input type="text" inputMode="decimal" placeholder="0,00" value={planForm.basic} onChange={(e) => setPlanForm({ ...planForm, basic: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Plano Completo — valor (R$)</span>
+              <input type="text" inputMode="decimal" placeholder="0,00" value={planForm.complete} onChange={(e) => setPlanForm({ ...planForm, complete: e.target.value })} />
+            </label>
+          </div>
+          <label className="field">
+            <span>Chave Pix para recebimento</span>
+            <input type="text" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória" value={planForm.pixKey} onChange={(e) => setPlanForm({ ...planForm, pixKey: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>WhatsApp do administrador (recebe os comprovantes)</span>
+            <input type="tel" placeholder="(00) 00000-0000" value={planForm.adminWhatsapp} onChange={(e) => setPlanForm({ ...planForm, adminWhatsapp: e.target.value })} />
+          </label>
+          <button className="btn btn--gold" type="submit" disabled={savingPlans}>{savingPlans ? 'Salvando…' : '💾 Salvar configurações'}</button>
+        </form>
+      </div>
+
+      <div className="card">
         <h2>⏳ Cadastros pendentes</h2>
         {pending.length === 0 && <p className="muted">Nenhum cadastro aguardando aprovação.</p>}
-        {pending.map((s) => (
+        {pending.map((s) => {
+          // Plano na aprovação: o que o admin escolher, ou o que o
+          // fornecedor ESCOLHEU no cadastro quando o admin não mudar.
+          const chosen = approvePlan[s.id] ?? (s.plan || 'free');
+          const value = s.plan === 'basic'
+            ? (planSettings?.basicPriceCents || 0)
+            : s.plan === 'complete'
+              ? (planSettings?.completePriceCents || 0)
+              : 0;
+          return (
           <div key={s.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
             <b>{s.name}</b>
             <p className="small muted">
               {s.whatsapp || 'sem WhatsApp'} • {s.city}/{s.state} • Escopo: {s.scope === 'cidade' ? 'cidade' : 'estado'}
+              <br />Plano escolhido: <b>{PLAN_LABELS[s.plan || 'free']}</b>
+              {value > 0 && ` • Valor: ${brl(value)}`}
+              <br />Pagamento: <b>{PAYMENT_LABELS[s.paymentStatus || 'nao-aplicavel']}</b>
             </p>
+            {s.receiptPhoto && (
+              <div style={{ marginTop: 8 }}>
+                <p className="small">Comprovante enviado:</p>
+                <img className="photo-preview" src={s.receiptPhoto} alt="Comprovante de pagamento" />
+              </div>
+            )}
             <p className="small" style={{ margin: '4px 0 2px' }}>Plano ao aprovar:</p>
             <div className="chip-row">
               {PLANS.map((p) => (
                 <button
                   key={p}
                   type="button"
-                  className={`chip chip--scope${(approvePlan[s.id] || 'free') === p ? ' active' : ''}`}
+                  className={`chip chip--scope${chosen === p ? ' active' : ''}`}
                   onClick={() => setApprovePlan((prev) => ({ ...prev, [s.id]: p }))}
                 >
                   {PLAN_LABELS[p]}
@@ -324,20 +416,21 @@ export default function AdminApp() {
               ))}
             </div>
             <p className="small muted">
-              {(approvePlan[s.id] || 'free') === 'free'
+              {chosen === 'free'
                 ? 'Gratuito: só vê pedidos da própria cidade e não vê o WhatsApp do cliente.'
-                : (approvePlan[s.id] || 'free') === 'basic'
+                : chosen === 'basic'
                   ? 'Básico: vê pedidos da cidade e do estado, com o WhatsApp do cliente.'
                   : 'Completo: vê pedidos da cidade, do estado e do Brasil inteiro, com o WhatsApp do cliente.'}
             </p>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn btn--sm" type="button" onClick={() => void approve(s, approvePlan[s.id] || 'free')} disabled={busy} style={{ flex: 1 }}>
+              <button className="btn btn--sm" type="button" onClick={() => void approve(s, chosen)} disabled={busy} style={{ flex: 1 }}>
                 ✅ Aprovar
               </button>
               <button className="btn btn--danger btn--sm" type="button" onClick={() => void reject(s)}>Recusar</button>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="card">
@@ -350,7 +443,16 @@ export default function AdminApp() {
               {s.whatsapp || 'sem WhatsApp'} • {s.city}/{s.state} • Escopo: {s.scope}
               <br />Código: <code>{s.accessCode}</code>
               <br />Plano: <b>{PLAN_LABELS[s.plan || 'free']}</b>
+              {(s.plan === 'basic' || s.plan === 'complete') && (
+                <> • Pagamento: <b>{PAYMENT_LABELS[s.paymentStatus || 'aguardando']}</b></>
+              )}
             </p>
+            {s.receiptPhoto && (
+              <div style={{ marginTop: 4, marginBottom: 8 }}>
+                <p className="small">Comprovante:</p>
+                <img className="photo-preview" src={s.receiptPhoto} alt="Comprovante de pagamento" />
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
               <select
                 value={planDraft[s.id] ?? (s.plan || 'free')}

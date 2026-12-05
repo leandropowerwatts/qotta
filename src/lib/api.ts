@@ -32,8 +32,20 @@ export interface Supplier {
    *  'complete' (Completo). Ausente = gratuito. Só Básico e Completo
    *  veem o WhatsApp do cliente. */
   plan?: 'free' | 'basic' | 'complete';
+  /** Comprovante de pagamento do plano (foto) — só planos pagos. */
+  receiptPhoto?: string;
+  /** Status do pagamento do plano escolhido no cadastro. */
+  paymentStatus?: 'nao-aplicavel' | 'aguardando' | 'comprovante-enviado';
   accessCode?: string;
   createdAt: string;
+}
+
+/** Configurações dos planos, definidas pelo administrador. */
+export interface PlanSettings {
+  basicPriceCents: number;
+  completePriceCents: number;
+  pixKey: string;
+  adminWhatsapp: string;
 }
 
 export interface Quote {
@@ -162,11 +174,23 @@ export const api = {
     categoryId: string;
     city: string;
     state: string;
+    plan?: 'free' | 'basic' | 'complete';
   }) =>
-    call<{ ok: boolean; supplier: { id: string; name: string; status: string }; accessCode: string }>(
+    call<{ ok: boolean; supplier: { id: string; name: string; status: string; plan?: 'free' | 'basic' | 'complete'; paymentStatus?: string }; accessCode: string }>(
       '/api/suppliers-register',
       { method: 'POST', body: JSON.stringify(body) },
     ),
+
+  /** Configurações públicas dos planos (valores e Pix). */
+  getPlanSettings: () =>
+    call<{ ok: boolean; settings: PlanSettings }>('/api/plan-settings'),
+
+  /** Fornecedor de plano pago anexa a foto do comprovante do Pix. */
+  uploadReceipt: (supplierId: string, accessCode: string, photo: string) =>
+    call<{ ok: boolean; paymentStatus?: string }>('/api/supplier-receipt', {
+      method: 'POST',
+      body: JSON.stringify({ supplierId, accessCode, photo }),
+    }),
 
   supplierEnter: (code: string) =>
     call<{ ok: boolean; supplier: Supplier }>('/api/supplier-enter', {
@@ -231,9 +255,15 @@ export const api = {
     }),
 
   adminData: (code: string) =>
-    call<{ ok: boolean; suppliers: Supplier[]; categories: Category[] }>(
+    call<{ ok: boolean; suppliers: Supplier[]; categories: Category[]; planSettings?: PlanSettings }>(
       `/api/admin-data?code=${encodeURIComponent(code)}`,
     ),
+  /** Admin salva as configurações dos planos (valores, Pix, WhatsApp). */
+  savePlanSettings: (code: string, settings: PlanSettings) =>
+    call<{ ok: boolean; settings: PlanSettings }>('/api/plan-settings', {
+      method: 'POST',
+      body: JSON.stringify({ code, ...settings }),
+    }),
   adminApprove: (code: string, supplierId: string, plan?: 'free' | 'basic' | 'complete') =>
     call<{ ok: boolean; accessCode: string; message: string }>('/api/admin-approve', {
       method: 'POST',

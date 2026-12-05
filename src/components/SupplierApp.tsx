@@ -2,11 +2,119 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api, brl, fmtDate, fmtPhone, onlyDigits, waLink,
 } from '../lib/api';
-import type { Category, QuoteRequest, Supplier } from '../lib/api';
+import type { Category, PlanSettings, QuoteRequest, Supplier } from '../lib/api';
 import {
   clearSupplier, fileToDataUrl, getSeenRequests, getSupplier, markRequestsSeen,
   notifyNew, setSupplier,
 } from '../lib/local';
+
+type Plan = 'free' | 'basic' | 'complete';
+const PLAN_LABELS: Record<Plan, string> = { free: 'Gratuito', basic: 'Básico', complete: 'Completo' };
+
+/**
+ * Painel de pagamento do plano (Pix) — usado depois do cadastro
+ * (plano pago) e na tela de cadastro pendente. Mostra o valor, a
+ * chave Pix com botão de copiar, o envio do comprovante por foto e o
+ * botão que abre o WhatsApp do administrador com a mensagem pronta.
+ */
+function PixPaymentPanel({ supplierId, accessCode, supplierName, plan, settings, paymentStatus, onSent }: {
+  supplierId: string;
+  accessCode: string;
+  supplierName: string;
+  plan: 'basic' | 'complete';
+  settings: PlanSettings | null;
+  paymentStatus?: string;
+  onSent: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(paymentStatus === 'comprovante-enviado');
+  const [copied, setCopied] = useState(false);
+  const price = plan === 'basic' ? (settings?.basicPriceCents || 0) : (settings?.completePriceCents || 0);
+  const pixKey = settings?.pixKey || '';
+  const adminWa = settings?.adminWhatsapp || '';
+
+  async function copyPixKey() {
+    if (!pixKey) return;
+    try {
+      await navigator.clipboard.writeText(pixKey);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Não consegui copiar — copie a chave manualmente.');
+    }
+  }
+
+  async function sendReceipt(file: File) {
+    setError('');
+    setBusy(true);
+    try {
+      const photo = await fileToDataUrl(file);
+      await api.uploadReceipt(supplierId, accessCode, photo);
+      setSent(true);
+      onSent();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui enviar o comprovante.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card" style={{ borderColor: 'var(--gold-dark)' }}>
+      <h3>💳 Pagamento do plano {PLAN_LABELS[plan]}</h3>
+      <p>
+        Valor: <b>{price > 0 ? brl(price) : 'valor a definir pelo administrador'}</b>
+      </p>
+      {price > 0 && pixKey ? (
+        <>
+          <p className="muted">Faça o Pix para a chave abaixo e depois envie o comprovante (foto ou pelo WhatsApp do administrador).</p>
+          <label className="field">
+            <span>Chave Pix</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input type="text" value={pixKey} readOnly style={{ flex: 1 }} />
+              <button className="btn btn--sm" type="button" onClick={() => void copyPixKey()}>
+                {copied ? '✅ Copiado!' : '📋 Copiar'}
+              </button>
+            </div>
+          </label>
+        </>
+      ) : (
+        <div className="alert alert--warn">O administrador ainda não configurou o valor ou a chave Pix. Finalize o cadastro e aguarde o contato dele.</div>
+      )}
+      {error && <div className="alert alert--err">{error}</div>}
+      {sent ? (
+        <div className="alert alert--ok">✅ Comprovante enviado! O administrador vai conferir o pagamento e aprovar seu cadastro. Se quiser, pode enviar novamente abaixo.</div>
+      ) : (
+        <div className="alert alert--warn">⏳ Pagamento aguardando comprovante — seu cadastro só é aprovado depois da confirmação do pagamento.</div>
+      )}
+      <label className="photo-btn">
+        {busy ? 'Enviando…' : sent ? '📎 Enviar outro comprovante (foto)' : '📎 Anexar comprovante (foto)'}
+        <input
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void sendReceipt(f);
+          }}
+        />
+      </label>
+      {adminWa && (
+        <div style={{ marginTop: 10 }}>
+          <a
+            className="btn btn--ghost"
+            href={waLink(adminWa, `Olá! Sou ${supplierName}. Me cadastrei no Qotta no plano ${PLAN_LABELS[plan]}${price > 0 ? ` (${brl(price)})` : ''} e fiz o Pix. Estou enviando o comprovante.`)}
+            target="_blank"
+            rel="noreferrer"
+            style={{ textDecoration: 'none', textAlign: 'center' }}
+          >
+            💬 Enviar comprovante pelo WhatsApp
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface Props {
   categories: Category[];
@@ -31,6 +139,14 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   const [categoryId, setCategoryId] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
+  const [chosenPlan, setChosenPlan] = useState<Plan>('free');
+  const [planSettings, setPlanSettings] = useState<PlanSettings | null>(null);
+  const [registered, setRegistered] = useState<{ id: string; name: string; plan: Plan; accessCode: string } | null>(null);
+
+  // Configurações dos planos (valores e Pix) para mostrar no cadastro.
+  useEffect(() => {
+    void api.getPlanSettings().then((r) => setPlanSettings(r.settings)).catch(() => {});
+  }, []);
 
   // Orçamento (um formulário por pedido aberto)
   const [openQuote, setOpenQuote] = useState<string | null>(null);
@@ -124,8 +240,9 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
     setBusy(true);
     try {
       const res = await api.registerSupplier({
-        name, whatsapp: onlyDigits(whatsapp), categoryId, city, state: state.toUpperCase(),
+        name, whatsapp: onlyDigits(whatsapp), categoryId, city, state: state.toUpperCase(), plan: chosenPlan,
       });
+      setRegistered({ id: res.supplier.id, name, plan: chosenPlan, accessCode: res.accessCode });
       setOk(`Cadastro enviado! Anote seu código provisório: ${res.accessCode}. Assim que o administrador aprovar, você recebe um código definitivo pelo WhatsApp e passa a receber pedidos.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não consegui enviar o cadastro.');
@@ -264,8 +381,43 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
                 <input type="text" placeholder="SP" maxLength={2} value={state} onChange={(e) => setState(e.target.value.toUpperCase())} required />
               </label>
             </div>
+            <p className="small" style={{ margin: '4px 0 2px' }}>Plano:</p>
+            <div className="chip-row">
+              {(['free', 'basic', 'complete'] as Plan[]).map((p) => {
+                const price = p === 'free' ? 0 : p === 'basic' ? (planSettings?.basicPriceCents || 0) : (planSettings?.completePriceCents || 0);
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    className={`chip chip--scope${chosenPlan === p ? ' active' : ''}`}
+                    onClick={() => setChosenPlan(p)}
+                  >
+                    {PLAN_LABELS[p]} • {p === 'free' ? 'Grátis' : price > 0 ? brl(price) : 'a definir'}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="small muted">
+              {chosenPlan === 'free'
+                ? 'Gratuito: você vê e responde orçamentos só da sua cidade, dentro do app.'
+                : chosenPlan === 'basic'
+                  ? 'Básico: você vê orçamentos da sua cidade e do seu estado, com o WhatsApp do cliente.'
+                  : 'Completo: você vê orçamentos da sua cidade, do seu estado e do Brasil inteiro, com o WhatsApp do cliente.'}
+            </p>
             <button className="btn btn--gold" type="submit" disabled={busy}>{busy ? 'Enviando…' : 'Enviar cadastro'}</button>
           </form>
+        )}
+
+        {tab === 'cadastro' && registered && registered.plan !== 'free' && (
+          <PixPaymentPanel
+            supplierId={registered.id}
+            accessCode={registered.accessCode}
+            supplierName={registered.name}
+            plan={registered.plan}
+            settings={planSettings}
+            paymentStatus="aguardando"
+            onSent={() => {}}
+          />
         )}
       </div>
     );
@@ -273,6 +425,7 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
 
   /* ---------------- Cadastro pendente / recusado ---------------- */
   if (supplier.status !== 'ativo') {
+    const savedAccess = getSupplier()?.accessCode || '';
     return (
       <div className="page">
         <div className="card">
@@ -289,6 +442,22 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
           )}
           <button className="btn btn--ghost" type="button" onClick={logout}>Sair</button>
         </div>
+
+        {supplier.status === 'pendente' && (supplier.plan === 'basic' || supplier.plan === 'complete') && (
+          <PixPaymentPanel
+            supplierId={supplier.id}
+            accessCode={savedAccess}
+            supplierName={supplier.name}
+            plan={supplier.plan}
+            settings={planSettings}
+            paymentStatus={supplier.paymentStatus}
+            onSent={() => {
+              if (savedAccess) {
+                void api.supplierEnter(savedAccess).then((res) => setSupplierState(res.supplier)).catch(() => {});
+              }
+            }}
+          />
+        )}
       </div>
     );
   }

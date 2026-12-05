@@ -23,10 +23,11 @@ function approveMessage(supplierName: string, code: string, plan: SupplierPlan):
 
 /**
  * POST /api/admin/approve { code, supplierId, plan? } — admin aprova um cadastro.
- * Ativa o fornecedor, define o plano ('free' | 'basic' | 'complete',
- * padrão 'free') e GERA um novo código de acesso XXXX-XXXX-XXXX.
- * Devolve o código e a mensagem de aprovação pronta para o WhatsApp;
- * o front abre o wa.me do fornecedor com a mensagem já escrita.
+ * Ativa o fornecedor, define o plano ('free' | 'basic' | 'complete') e
+ * GERA um novo código de acesso XXXX-XXXX-XXXX. Quando o admin não
+ * escolhe outro plano, vale o plano que o fornecedor ESCOLHEU no
+ * cadastro. Devolve o código e a mensagem de aprovação pronta para o
+ * WhatsApp; o front abre o wa.me do fornecedor com a mensagem já escrita.
  */
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') return json(res, 405, { ok: false, error: 'Use POST' });
@@ -34,7 +35,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const code = str(body.code);
   const supplierId = str(body.supplierId);
   const rawPlan = str(body.plan);
-  const plan: SupplierPlan = rawPlan === 'basic' || rawPlan === 'complete' ? rawPlan : 'free';
   const store = getStore();
   const data = await store.load();
   const admin = verifyAdmin(data.settings, code);
@@ -44,6 +44,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   const supplier = data.suppliers.find((s) => s.id === supplierId);
   if (!supplier) return json(res, 404, { ok: false, error: 'Fornecedor não encontrado.' });
+  // Plano: o escolhido pelo admin na aprovação, ou o que o fornecedor
+  // escolheu no cadastro (padrão 'free' quando não há nenhum).
+  const plan: SupplierPlan =
+    rawPlan === 'basic' || rawPlan === 'complete' || rawPlan === 'free'
+      ? rawPlan
+      : supplier.plan === 'basic' || supplier.plan === 'complete'
+        ? supplier.plan
+        : 'free';
   supplier.status = 'ativo';
   supplier.plan = plan;
   supplier.accessCode = newAccessCode();

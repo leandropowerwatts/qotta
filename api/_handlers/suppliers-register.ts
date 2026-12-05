@@ -1,12 +1,15 @@
 import { getStore, newAccessCode, onlyDigits, uid } from '../_lib/store.js';
 import { badRequest, json, readBody, str } from '../_lib/http.js';
 import type { ApiRequest, ApiResponse } from '../_lib/http.js';
-import type { Scope } from '../_lib/store.js';
+import type { PaymentStatus, Scope, SupplierPlan } from '../_lib/store.js';
 
 /**
- * POST /api/suppliers/register { name, whatsapp, categoryId, city, state }
+ * POST /api/suppliers/register { name, whatsapp, categoryId, city, state, plan? }
  *  → cadastro salvo como PENDENTE, com escopo restrito a cidade/estado
  *  (scope='cidade' quando há cidade, senão 'estado').
+ *  O fornecedor ESCOLHE o plano no cadastro (padrão 'free'). Plano pago
+ *  começa com pagamento 'aguardando' — o fornecedor paga via Pix e
+ *  envia o comprovante; o plano gratuito não precisa de pagamento.
  *  Devolve id + accessCode provisório (só vale depois da aprovação).
  */
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -17,6 +20,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const categoryId = str(body.categoryId);
   const city = str(body.city);
   const state = str(body.state).toUpperCase();
+  const rawPlan = str(body.plan);
+  const plan: SupplierPlan = rawPlan === 'basic' || rawPlan === 'complete' ? rawPlan : 'free';
   if (!name) return badRequest(res, 'Informe o nome da empresa.');
   if (whatsapp.length < 10) return badRequest(res, 'Informe um WhatsApp válido.');
   if (!categoryId) return badRequest(res, 'Escolha uma categoria.');
@@ -32,6 +37,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return badRequest(res, 'Este WhatsApp já está cadastrado.');
   }
   const scope: Scope = city ? 'cidade' : 'estado';
+  const paymentStatus: PaymentStatus = plan === 'free' ? 'nao-aplicavel' : 'aguardando';
   const supplier = {
     id: uid(),
     name,
@@ -41,7 +47,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     state,
     scope,
     status: 'pendente' as const,
-    plan: 'free' as const,
+    plan,
+    paymentStatus,
     accessCode: newAccessCode(),
     createdAt: new Date().toISOString(),
   };
@@ -54,7 +61,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (!created) return badRequest(res, 'Este WhatsApp já está cadastrado.');
   return json(res, 200, {
     ok: true,
-    supplier: { id: saved.id, name: saved.name, status: saved.status },
+    supplier: { id: saved.id, name: saved.name, status: saved.status, plan: saved.plan, paymentStatus: saved.paymentStatus },
     accessCode: saved.accessCode,
   });
 }

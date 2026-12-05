@@ -4,6 +4,7 @@ export {
   supplierInScope, supplierPlan, supplierCanContactWhatsApp, publicSupplier,
 } from '../../src/server/store.js';
 export type {
-  AdminSettings, Category, CategoryIcon, Client, Quote, QuoteRequest,
-  Scope, Store, StoreData, Supplier, SupplierPlan, SupplierStatus,
+  AdminSettings, Category, CategoryIcon, Client, PaymentStatus, PlanSettings,
+  Quote, QuoteRequest, Scope, Store, StoreData, Supplier, SupplierPlan,
+  SupplierStatus,
 } from '../../src/server/store.js';
