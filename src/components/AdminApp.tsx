@@ -33,8 +33,8 @@ export default function AdminApp() {
 
   async function loadData(adminCode: string) {
     const data = await api.adminData(adminCode);
-    setSuppliers(data.suppliers);
-    setCategories(data.categories);
+    setSuppliers(Array.isArray(data.suppliers) ? data.suppliers : []);
+    setCategories(Array.isArray(data.categories) ? data.categories : []);
   }
 
   // Se já havia código salvo, tenta entrar direto.

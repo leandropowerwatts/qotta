@@ -18,22 +18,35 @@ interface Banner {
 export default function App() {
   const [tab, setTab] = useState<Tab>('inicio');
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoriesError, setCategoriesError] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [clientBadge, setClientBadge] = useState(0);
   const [supplierBadge, setSupplierBadge] = useState(0);
 
+  function loadCategories() {
+    setCategoriesError(null);
+    void api
+      .listCategories()
+      .then((r) => setCategories(Array.isArray(r.categories) ? r.categories : []))
+      .catch((err) => {
+        setCategoriesError(err instanceof Error ? err.message : 'Não consegui carregar as categorias.');
+      });
+  }
+
   // Seed inicial + categorias (uma única vez por abertura).
   useEffect(() => {
     void api.seed().catch(() => {});
-    void api.listCategories().then((r) => setCategories(r.categories)).catch(() => {});
+    loadCategories();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Recarrega as categorias quando volta para o início (o admin pode
   // ter criado uma categoria nova — ela aparece na hora).
   useEffect(() => {
     if (tab === 'inicio') {
-      void api.listCategories().then((r) => setCategories(r.categories)).catch(() => {});
+      loadCategories();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
   // Som de clique: listener global de pointerdown que toca um clique
@@ -104,15 +117,26 @@ export default function App() {
 
             <div className="card">
               <h2>O que você está procurando?</h2>
-              {categories.length === 0 && <p className="muted">Carregando categorias…</p>}
-              <div className="cat-list">
-                {categories.map((c) => (
-                  <button key={c.id} type="button" className="cat-item" onClick={() => goTo('cliente')}>
-                    <b>{CATEGORY_ICONS[c.icon]}</b>
-                    {c.name}
+              {categoriesError ? (
+                <div>
+                  <p className="muted">{categoriesError}</p>
+                  <button type="button" className="btn-3d-sm" onClick={loadCategories}>
+                    Tentar novamente
                   </button>
-                ))}
-              </div>
+                </div>
+              ) : (
+                <>
+                  {categories.length === 0 && <p className="muted">Carregando categorias…</p>}
+                  <div className="cat-list">
+                    {categories.map((c) => (
+                      <button key={c.id} type="button" className="cat-item" onClick={() => goTo('cliente')}>
+                        <b>{CATEGORY_ICONS[c.icon]}</b>
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="chooser" style={{ padding: 0 }}>

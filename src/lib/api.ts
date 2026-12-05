@@ -78,6 +78,13 @@ async function call<T>(path: string, opts: RequestInit = {}): Promise<T> {
     ...opts,
     headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
   });
+  // Se o servidor devolver HTML (ex.: a página do app) em vez de JSON,
+  // a API não respondeu — trate como erro em vez de entregar um objeto
+  // vazio que derrubaria a tela depois.
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(`O servidor não respondeu como esperado (HTTP ${res.status}). Verifique a conexão e tente de novo.`);
+  }
   const data = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
   if (!res.ok || data.ok === false) {
     throw new Error(data.error || `Erro ${res.status}`);

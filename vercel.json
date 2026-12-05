@@ -1,1 +1,1 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","headers":[{"headers":[{"key":"Cache-Control","value":"no-store"}],"source":"/api/(.*)"}],"rewrites":[{"destination":"/api/:path*","source":"/api/:path*"},{"destination":"/index.html","source":"/(.*)"}]}
+{"$schema":"https://openapi.vercel.sh/vercel.json","headers":[{"headers":[{"key":"Cache-Control","value":"no-store"}],"source":"/api/(.*)"}],"rewrites":[{"destination":"/index.html","source":"/(.*)"}]}
