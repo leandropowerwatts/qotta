@@ -1,0 +1,352 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  api, brl, fmtDate, fmtPhone, onlyDigits,
+} from '../lib/api';
+import type { Category, QuoteRequest, Supplier } from '../lib/api';
+import {
+  clearSupplier, fileToDataUrl, getSeenRequests, getSupplier, markRequestsSeen,
+  notifyNew, setSupplier,
+} from '../lib/local';
+
+interface Props {
+  categories: Category[];
+  onAlert: (message: string, sub: string, target: 'fornecedor') => void;
+  setBadge: (n: number) => void;
+}
+
+export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
+  const [supplier, setSupplierState] = useState<Supplier | null>(null);
+  const [tab, setTab] = useState<'login' | 'cadastro'>('login');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [ok, setOk] = useState('');
+
+  const [feed, setFeed] = useState<QuoteRequest[]>([]);
+  const firstPoll = useRef(true);
+
+  // Cadastro
+  const [name, setName] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+
+  // Orçamento (um formulário por pedido aberto)
+  const [openQuote, setOpenQuote] = useState<string | null>(null);
+  const [price, setPrice] = useState('');
+  const [leadTime, setLeadTime] = useState('');
+  const [payment, setPayment] = useState('Pix');
+  const [message, setMessage] = useState('');
+  const [photo, setPhoto] = useState<string | undefined>(undefined);
+
+  // Restaura sessão do fornecedor logado.
+  useEffect(() => {
+    const saved = getSupplier();
+    if (saved) {
+      void api.supplierEnter(saved.accessCode).then((res) => {
+        setSupplierState(res.supplier);
+      }).catch(() => clearSupplier());
+    }
+  }, []);
+
+  const loadFeed = useCallback(async (id: string) => {
+    try {
+      const data = await api.supplierFeed(id);
+      const ids = data.requests.map((r) => r.id);
+      if (firstPoll.current) {
+        firstPoll.current = false;
+        markRequestsSeen(ids);
+        setFeed(data.requests);
+        return;
+      }
+      const seen = getSeenRequests();
+      const fresh = ids.filter((x) => !seen.has(x));
+      if (fresh.length > 0) {
+        markRequestsSeen(fresh);
+        notifyNew('Você tem um novo pedido de orçamento');
+        onAlert('Você tem um novo pedido de orçamento', 'Um cliente pediu orçamento na sua categoria. Toque para ver.', 'fornecedor');
+        setBadge(fresh.length);
+      }
+      setFeed(data.requests);
+    } catch {
+      /* polling silencioso */
+    }
+  }, [onAlert, setBadge]);
+
+  useEffect(() => {
+    if (!supplier || supplier.status !== 'ativo') return;
+    firstPoll.current = true;
+    void loadFeed(supplier.id);
+    const t = setInterval(() => void loadFeed(supplier.id), 20_000);
+    return () => clearInterval(t);
+  }, [supplier, loadFeed]);
+
+  async function login(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.supplierEnter(code.trim().toUpperCase());
+      setSupplierState(res.supplier);
+      setSupplier({ id: res.supplier.id, name: res.supplier.name, accessCode: res.supplier.accessCode || code.trim().toUpperCase() });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Código não encontrado.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function register(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setOk('');
+    setBusy(true);
+    try {
+      const res = await api.registerSupplier({
+        name, whatsapp: onlyDigits(whatsapp), categoryId, city, state: state.toUpperCase(),
+      });
+      setOk(`Cadastro enviado! Anote seu código provisório: ${res.accessCode}. Assim que o administrador aprovar, você recebe um código definitivo pelo WhatsApp e passa a receber pedidos.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui enviar o cadastro.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openQuoteForm(r: QuoteRequest) {
+    setOpenQuote(r.id);
+    const mine = r.myQuote;
+    setPrice(mine ? (mine.priceCents / 100).toFixed(2).replace('.', ',') : '');
+    setLeadTime(mine ? String(mine.leadTimeDays) : '');
+    setPayment(mine?.payment || 'Pix');
+    setMessage(mine?.message || '');
+    setPhoto(mine?.photo);
+  }
+
+  async function sendQuote(e: React.FormEvent, requestId: string) {
+    e.preventDefault();
+    if (!supplier) return;
+    setError('');
+    setBusy(true);
+    try {
+      const cents = Math.round(parseFloat(price.replace(',', '.')) * 100);
+      await api.sendQuote({
+        supplierId: supplier.id,
+        requestId,
+        priceCents: cents,
+        leadTimeDays: Number(leadTime),
+        payment,
+        message: message || undefined,
+        photo,
+      });
+      setOk('Orçamento enviado! O cliente já pode ver sua proposta.');
+      setOpenQuote(null);
+      await loadFeed(supplier.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui enviar o orçamento.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function logout() {
+    clearSupplier();
+    setSupplierState(null);
+    setFeed([]);
+    setBadge(0);
+  }
+
+  /* ---------------- Sem login ---------------- */
+  if (!supplier) {
+    return (
+      <div className="page">
+        <div className="tabs">
+          <button type="button" className={tab === 'login' ? 'active' : ''} onClick={() => setTab('login')}>
+            Já sou fornecedor
+          </button>
+          <button type="button" className={tab === 'cadastro' ? 'active' : ''} onClick={() => setTab('cadastro')}>
+            Quero me cadastrar
+          </button>
+        </div>
+        {error && <div className="alert alert--err">{error}</div>}
+        {ok && <div className="alert alert--ok">{ok}</div>}
+
+        {tab === 'login' && (
+          <form className="card" onSubmit={login}>
+            <h2>Entrar como fornecedor</h2>
+            <p className="muted">Digite o código de acesso que você recebeu do administrador pelo WhatsApp.</p>
+            <label className="field">
+              <span>Código de acesso</span>
+              <input
+                type="text"
+                placeholder="XXXX-XXXX-XXXX"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                required
+              />
+            </label>
+            <button className="btn" type="submit" disabled={busy}>{busy ? 'Entrando…' : 'Entrar'}</button>
+          </form>
+        )}
+
+        {tab === 'cadastro' && (
+          <form className="card" onSubmit={register}>
+            <h2>Cadastrar minha empresa</h2>
+            <p className="muted">Depois do cadastro, o administrador aprova e você recebe o código de acesso pelo WhatsApp.</p>
+            <label className="field">
+              <span>Nome da empresa</span>
+              <input type="text" placeholder="Ex.: Power Watts" value={name} onChange={(e) => setName(e.target.value)} required />
+            </label>
+            <label className="field">
+              <span>WhatsApp da empresa (com DDD)</span>
+              <input type="tel" placeholder="(15) 98807-9550" value={fmtPhone(whatsapp)} onChange={(e) => setWhatsapp(onlyDigits(e.target.value))} required />
+            </label>
+            <label className="field">
+              <span>Categoria</span>
+              <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} required>
+                <option value="">Escolha uma categoria…</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+            <div className="row">
+              <label className="field">
+                <span>Cidade</span>
+                <input type="text" placeholder="Votorantim" value={city} onChange={(e) => setCity(e.target.value)} required />
+              </label>
+              <label className="field">
+                <span>Estado</span>
+                <input type="text" placeholder="SP" maxLength={2} value={state} onChange={(e) => setState(e.target.value.toUpperCase())} required />
+              </label>
+            </div>
+            <button className="btn btn--gold" type="submit" disabled={busy}>{busy ? 'Enviando…' : 'Enviar cadastro'}</button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------------- Cadastro pendente / recusado ---------------- */
+  if (supplier.status !== 'ativo') {
+    return (
+      <div className="page">
+        <div className="card">
+          <h2>{supplier.name}</h2>
+          {supplier.status === 'pendente' && (
+            <div className="alert alert--warn">
+              ⏳ Cadastro em análise. Assim que o administrador aprovar, você recebe o código definitivo pelo WhatsApp e passa a receber pedidos.
+            </div>
+          )}
+          {supplier.status === 'recusado' && (
+            <div className="alert alert--err">
+              ❌ Cadastro recusado pelo administrador. Fale com o administrador do Qotta para entender o motivo.
+            </div>
+          )}
+          <button className="btn btn--ghost" type="button" onClick={logout}>Sair</button>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------- Feed de pedidos ---------------- */
+  return (
+    <div className="page">
+      <div className="card">
+        <h2>{supplier.name}</h2>
+        <div className="alert alert--ok" style={{ marginBottom: 8 }}>
+          ✅ Cadastro aprovado — sua empresa está ativa e recebendo pedidos.
+        </div>
+        <p className="muted">{supplier.city}/{supplier.state} • Escopo: {supplier.scope === 'brasil' ? 'Brasil todo' : supplier.scope === 'estado' ? 'seu estado' : 'sua cidade'}</p>
+        <button className="linklike" type="button" onClick={logout}>Sair</button>
+      </div>
+
+      {error && <div className="alert alert--err">{error}</div>}
+      {ok && <div className="alert alert--ok">{ok}</div>}
+
+      {feed.length === 0 && (
+        <div className="card"><p className="muted">Nenhum pedido na sua categoria por enquanto. Assim que um cliente pedir, aparece aqui — com som e voz.</p></div>
+      )}
+
+      {feed.map((r) => (
+        <div className="card" key={r.id}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <h3>{r.categoryName || 'Pedido'}</h3>
+            {r.inScope
+              ? <span className="badge badge--green">📍 Na sua região</span>
+              : <span className="badge badge--amber">🌎 Fora da sua região</span>}
+          </div>
+          <p className="small muted">{fmtDate(r.createdAt)} • {r.clientName} • {fmtPhone(r.clientWhatsapp)}</p>
+          {!r.inScope && (
+            <div className="alert alert--warn">
+              Pedido fora da sua região — você também pode responder. O cliente sabe que você é de outra região e decide se compra (envio pela internet).
+            </div>
+          )}
+          {r.photo && <img className="photo-preview" src={r.photo} alt="Foto do pedido" />}
+          <p>{r.description}</p>
+          <p className="small muted">
+            Escopo do cliente: {r.scope === 'brasil' ? 'Brasil todo' : r.scope === 'estado' ? `estado ${r.state}` : `${r.city}/${r.state}`}
+            {(r.quotesCount ?? 0) > 0 && ` • ${r.quotesCount} orçamento(s) enviado(s)`}
+          </p>
+
+          {r.myQuote && openQuote !== r.id && (
+            <div className="alert alert--ok">
+              ✅ Você já orçou: <b>{brl(r.myQuote.priceCents)}</b> • {r.myQuote.leadTimeDays} dias • {r.myQuote.payment}
+            </div>
+          )}
+
+          {openQuote === r.id ? (
+            <form onSubmit={(e) => void sendQuote(e, r.id)}>
+              <label className="field">
+                <span>Preço (R$)</span>
+                <input type="text" inputMode="decimal" placeholder="0,00" value={price} onChange={(e) => setPrice(e.target.value)} required />
+              </label>
+              <div className="row">
+                <label className="field">
+                  <span>Prazo (dias)</span>
+                  <input type="number" min={0} placeholder="5" value={leadTime} onChange={(e) => setLeadTime(e.target.value)} required />
+                </label>
+                <label className="field">
+                  <span>Pagamento</span>
+                  <select value={payment} onChange={(e) => setPayment(e.target.value)}>
+                    <option>Pix</option>
+                    <option>Cartão</option>
+                    <option>Boleto</option>
+                    <option>Dinheiro</option>
+                    <option>A combinar</option>
+                  </select>
+                </label>
+              </div>
+              <label className="field">
+                <span>Mensagem ao cliente (opcional)</span>
+                <textarea rows={2} placeholder="Ex.: peça pronta para envio, garantia de 90 dias…" value={message} onChange={(e) => setMessage(e.target.value)} />
+              </label>
+              <label className="photo-btn">
+                {photo ? '📷 Trocar a foto do produto' : '📷 Foto do produto (opcional)'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void fileToDataUrl(f).then(setPhoto).catch(() => setError('Não consegui ler a foto.'));
+                  }}
+                />
+              </label>
+              {photo && <img className="photo-preview" src={photo} alt="Foto do orçamento" />}
+              <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                <button className="btn" type="submit" disabled={busy} style={{ flex: 1 }}>
+                  {busy ? 'Enviando…' : r.myQuote ? 'Atualizar orçamento' : 'Enviar orçamento'}
+                </button>
+                <button className="btn btn--ghost btn--sm" type="button" onClick={() => setOpenQuote(null)}>Cancelar</button>
+              </div>
+            </form>
+          ) : (
+            <button className="btn btn--gold" type="button" onClick={() => openQuoteForm(r)}>
+              {r.myQuote ? '✏️ Atualizar meu orçamento' : '💰 Enviar orçamento'}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

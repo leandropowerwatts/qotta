@@ -1,0 +1,373 @@
+import { useEffect, useState } from 'react';
+import { api, waLink, CATEGORY_ICONS } from '../lib/api';
+import type { Category, CategoryIcon, Supplier } from '../lib/api';
+import { clearAdminCode, getAdminCode, setAdminCode } from '../lib/local';
+
+interface ApprovedCard {
+  supplierName: string;
+  whatsapp: string;
+  code: string;
+  message: string;
+}
+
+export default function AdminApp() {
+  const [isSet, setIsSet] = useState<boolean | null>(null);
+  const [code, setCode] = useState(getAdminCode() || '');
+  const [logged, setLogged] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [ok, setOk] = useState('');
+
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [approved, setApproved] = useState<ApprovedCard | null>(null);
+
+  // Nova categoria
+  const [catName, setCatName] = useState('');
+  const [catIcon, setCatIcon] = useState<CategoryIcon>('box');
+  const [editingCat, setEditingCat] = useState<Category | null>(null);
+
+  useEffect(() => {
+    void api.adminStatus().then((r) => setIsSet(r.isSet)).catch(() => setIsSet(false));
+  }, []);
+
+  async function loadData(adminCode: string) {
+    const data = await api.adminData(adminCode);
+    setSuppliers(data.suppliers);
+    setCategories(data.categories);
+  }
+
+  // Se já havia código salvo, tenta entrar direto.
+  useEffect(() => {
+    const saved = getAdminCode();
+    if (saved && isSet) {
+      void api.adminVerify(saved).then((r) => {
+        if (r.ok) {
+          setLogged(true);
+          void loadData(saved).catch(() => {});
+        }
+      }).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSet]);
+
+  async function setFirstCode(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      await api.adminSetCode(code);
+      setAdminCode(code);
+      setIsSet(true);
+      setLogged(true);
+      await loadData(code);
+      setOk('Código do administrador criado. Guarde-o com cuidado — sem ele não dá para entrar no painel.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui criar o código.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.adminVerify(code);
+      if (!res.ok) throw new Error('Código incorreto.');
+      setAdminCode(code);
+      setLogged(true);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Código incorreto.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approve(s: Supplier) {
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.adminApprove(code, s.id);
+      setApproved({
+        supplierName: s.name,
+        whatsapp: s.whatsapp,
+        code: res.accessCode,
+        message: res.message,
+      });
+      await loadData(code);
+      // Abre o WhatsApp do fornecedor com a mensagem de aprovação já escrita.
+      if (s.whatsapp) window.open(waLink(s.whatsapp, res.message), '_blank');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui aprovar.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reject(s: Supplier) {
+    if (!window.confirm(`Recusar o cadastro de ${s.name}?`)) return;
+    try {
+      await api.adminReject(code, s.id);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui recusar.');
+    }
+  }
+
+  async function remove(s: Supplier) {
+    if (!window.confirm(`Remover ${s.name}? Essa ação não pode ser desfeita.`)) return;
+    try {
+      await api.adminRemove(code, s.id);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui remover.');
+    }
+  }
+
+  async function resend(s: Supplier) {
+    setError('');
+    try {
+      const res = await api.adminResend(code, s.id);
+      setApproved({
+        supplierName: s.name,
+        whatsapp: s.whatsapp,
+        code: res.accessCode,
+        message: res.message,
+      });
+      if (s.whatsapp) window.open(waLink(s.whatsapp, res.message), '_blank');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui reenviar o código.');
+    }
+  }
+
+  async function createCategory(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      await api.createCategory(code, catName, catIcon);
+      setCatName('');
+      setOk('Categoria criada — já aparece na hora para clientes e fornecedores.');
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui criar a categoria.');
+    }
+  }
+
+  async function saveEditCategory(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingCat) return;
+    setError('');
+    try {
+      await api.updateCategory(code, editingCat.id, editingCat.name, editingCat.icon);
+      setEditingCat(null);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui salvar a categoria.');
+    }
+  }
+
+  async function deleteCategory(c: Category) {
+    if (!window.confirm(`Excluir a categoria "${c.name}"? Só é possível se não houver fornecedores nem pedidos nela.`)) return;
+    try {
+      await api.deleteCategory(code, c.id);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui excluir a categoria.');
+    }
+  }
+
+  function logout() {
+    clearAdminCode();
+    setLogged(false);
+    setCode('');
+  }
+
+  if (isSet === null) {
+    return <div className="page"><div className="card"><p className="muted">Carregando painel do administrador…</p></div></div>;
+  }
+
+  /* ---------------- Primeiro uso: definir o código ---------------- */
+  if (!isSet) {
+    return (
+      <div className="page">
+        <form className="card" onSubmit={setFirstCode}>
+          <h2>🔐 Primeiro uso do administrador</h2>
+          <p className="muted">Crie o código do administrador. Ele é guardado só como hash — anote e guarde com cuidado, pois sem ele não dá para entrar no painel.</p>
+          {error && <div className="alert alert--err">{error}</div>}
+          <label className="field">
+            <span>Código do administrador (mín. 6 caracteres)</span>
+            <input type="password" value={code} onChange={(e) => setCode(e.target.value)} required minLength={6} />
+          </label>
+          <button className="btn" type="submit" disabled={busy}>{busy ? 'Criando…' : 'Criar código e entrar'}</button>
+        </form>
+      </div>
+    );
+  }
+
+  /* ---------------- Login do admin ---------------- */
+  if (!logged) {
+    return (
+      <div className="page">
+        <form className="card" onSubmit={verify}>
+          <h2>🔐 Área do administrador</h2>
+          <p className="muted">Digite o código do administrador para aprovar fornecedores e gerenciar categorias.</p>
+          {error && <div className="alert alert--err">{error}</div>}
+          <label className="field">
+            <span>Código do administrador</span>
+            <input type="password" value={code} onChange={(e) => setCode(e.target.value)} required />
+          </label>
+          <button className="btn" type="submit" disabled={busy}>{busy ? 'Verificando…' : 'Entrar'}</button>
+        </form>
+      </div>
+    );
+  }
+
+  const pending = suppliers.filter((s) => s.status === 'pendente');
+  const active = suppliers.filter((s) => s.status === 'ativo');
+  const refused = suppliers.filter((s) => s.status === 'recusado');
+
+  /* ---------------- Painel ---------------- */
+  return (
+    <div className="page">
+      <div className="card">
+        <h2>Painel do administrador</h2>
+        <p className="muted">{pending.length} pendente(s) • {active.length} ativo(s) • {refused.length} recusado(s)</p>
+        <button className="linklike" type="button" onClick={logout}>Sair</button>
+      </div>
+
+      {error && <div className="alert alert--err">{error}</div>}
+      {ok && <div className="alert alert--ok">{ok}</div>}
+
+      {approved && (
+        <div className="card">
+          <h3>✅ Código de acesso — {approved.supplierName}</h3>
+          <p className="muted">Se o WhatsApp não abriu, copie o código abaixo e envie você mesmo:</p>
+          <div className="code-box">{approved.code}</div>
+          <div style={{ marginTop: 10 }}>
+            <a
+              className="btn btn--gold"
+              href={waLink(approved.whatsapp, approved.message)}
+              target="_blank"
+              rel="noreferrer"
+              style={{ textDecoration: 'none', textAlign: 'center' }}
+            >
+              📲 Enviar código pelo WhatsApp
+            </a>
+          </div>
+          <button className="linklike" type="button" onClick={() => setApproved(null)}>Fechar</button>
+        </div>
+      )}
+
+      <div className="card">
+        <h2>⏳ Cadastros pendentes</h2>
+        {pending.length === 0 && <p className="muted">Nenhum cadastro aguardando aprovação.</p>}
+        {pending.map((s) => (
+          <div key={s.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
+            <b>{s.name}</b>
+            <p className="small muted">
+              {s.whatsapp || 'sem WhatsApp'} • {s.city}/{s.state} • Escopo: {s.scope === 'cidade' ? 'cidade' : 'estado'}
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn btn--sm" type="button" onClick={() => void approve(s)} disabled={busy} style={{ flex: 1 }}>
+                ✅ Aprovar
+              </button>
+              <button className="btn btn--danger btn--sm" type="button" onClick={() => void reject(s)}>Recusar</button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <h2>✅ Fornecedores ativos</h2>
+        {active.length === 0 && <p className="muted">Nenhum fornecedor ativo.</p>}
+        {active.map((s) => (
+          <div key={s.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
+            <b>{s.name}</b>
+            <p className="small muted">
+              {s.whatsapp || 'sem WhatsApp'} • {s.city}/{s.state} • Escopo: {s.scope}
+              <br />Código: <code>{s.accessCode}</code>
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn btn--ghost btn--sm" type="button" onClick={() => void resend(s)} style={{ flex: 1 }}>
+                📲 Reenviar código
+              </button>
+              <button className="btn btn--danger btn--sm" type="button" onClick={() => void remove(s)}>Remover</button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {refused.length > 0 && (
+        <div className="card">
+          <h2>❌ Recusados</h2>
+          {refused.map((s) => (
+            <div key={s.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
+              <b>{s.name}</b>
+              <p className="small muted">{s.whatsapp || 'sem WhatsApp'} • {s.city}/{s.state}</p>
+              <button className="btn btn--danger btn--sm" type="button" onClick={() => void remove(s)}>Remover</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="card">
+        <h2>🗂️ Categorias</h2>
+        {categories.map((c) => (
+          <div key={c.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
+            {editingCat?.id === c.id ? (
+              <form onSubmit={saveEditCategory}>
+                <div className="row">
+                  <label className="field">
+                    <span>Nome</span>
+                    <input value={editingCat.name} onChange={(e) => setEditingCat({ ...editingCat, name: e.target.value })} required />
+                  </label>
+                  <label className="field">
+                    <span>Ícone</span>
+                    <select value={editingCat.icon} onChange={(e) => setEditingCat({ ...editingCat, icon: e.target.value as CategoryIcon })}>
+                      {(Object.keys(CATEGORY_ICONS) as CategoryIcon[]).map((k) => (
+                        <option key={k} value={k}>{CATEGORY_ICONS[k]} {k}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn--sm" type="submit">Salvar</button>
+                  <button className="btn btn--ghost btn--sm" type="button" onClick={() => setEditingCat(null)}>Cancelar</button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <b>{CATEGORY_ICONS[c.icon]} {c.name}</b>
+                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                  <button className="btn btn--ghost btn--sm" type="button" onClick={() => setEditingCat(c)}>Editar</button>
+                  <button className="btn btn--danger btn--sm" type="button" onClick={() => void deleteCategory(c)}>Excluir</button>
+                </div>
+              </>
+            )}
+          </div>
+        ))}
+        <form onSubmit={createCategory} style={{ borderTop: '1px solid var(--line)', paddingTop: 12, marginTop: 12 }}>
+          <h3>Nova categoria</h3>
+          <div className="row">
+            <label className="field">
+              <span>Nome</span>
+              <input value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="Ex.: Autopeças" required />
+            </label>
+            <label className="field">
+              <span>Ícone</span>
+              <select value={catIcon} onChange={(e) => setCatIcon(e.target.value as CategoryIcon)}>
+                {(Object.keys(CATEGORY_ICONS) as CategoryIcon[]).map((k) => (
+                  <option key={k} value={k}>{CATEGORY_ICONS[k]} {k}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <button className="btn btn--gold" type="submit">➕ Criar categoria</button>
+        </form>
+      </div>
+    </div>
+  );
+}

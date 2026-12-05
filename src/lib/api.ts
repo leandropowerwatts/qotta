@@ -1,0 +1,241 @@
+/** Cliente HTTP do app — todas as chamadas passam por aqui. */
+
+export type Scope = 'brasil' | 'estado' | 'cidade';
+export type CategoryIcon = 'zap' | 'car' | 'wrench' | 'shirt' | 'home' | 'box';
+
+export interface Category {
+  id: string;
+  name: string;
+  icon: CategoryIcon;
+  createdAt: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  phone: string;
+  createdAt: string;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  whatsapp: string;
+  categoryId: string;
+  city: string;
+  state: string;
+  scope: Scope;
+  status: 'pendente' | 'ativo' | 'recusado';
+  accessCode?: string;
+  createdAt: string;
+}
+
+export interface Quote {
+  id: string;
+  requestId: string;
+  supplierId: string;
+  supplierName: string;
+  supplierWhatsapp: string;
+  priceCents: number;
+  leadTimeDays: number;
+  payment: string;
+  message?: string;
+  photo?: string;
+  createdAt: string;
+  inScope?: boolean;
+}
+
+export interface QuoteRequest {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientWhatsapp: string;
+  categoryId: string;
+  categoryName?: string;
+  scope: Scope;
+  state?: string;
+  city?: string;
+  description: string;
+  photo?: string;
+  createdAt: string;
+  quotes?: Quote[];
+  myQuote?: Quote;
+  quotesCount?: number;
+  inScope?: boolean;
+}
+
+export const CATEGORY_ICONS: Record<CategoryIcon, string> = {
+  zap: '⚡',
+  car: '🏍️',
+  wrench: '🔧',
+  shirt: '👕',
+  home: '🏠',
+  box: '📦',
+};
+
+async function call<T>(path: string, opts: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `Erro ${res.status}`);
+  }
+  return data;
+}
+
+export const api = {
+  seed: () => call<{ ok: boolean; created: boolean }>('/api/seed', { method: 'POST', body: '{}' }),
+
+  listCategories: () =>
+    call<{ ok: boolean; categories: Category[] }>('/api/categories'),
+
+  createCategory: (code: string, name: string, icon: CategoryIcon) =>
+    call<{ ok: boolean; category: Category }>('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'create', code, name, icon }),
+    }),
+  updateCategory: (code: string, id: string, name: string, icon: CategoryIcon) =>
+    call<{ ok: boolean; category: Category }>('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'update', code, id, name, icon }),
+    }),
+  deleteCategory: (code: string, id: string) =>
+    call<{ ok: boolean }>('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'delete', code, id }),
+    }),
+
+  clientEnter: (phone: string, name?: string) =>
+    call<{ ok: boolean; client?: Client; isNew?: boolean; needsName?: boolean }>(
+      '/api/client-enter',
+      { method: 'POST', body: JSON.stringify({ phone, name }) },
+    ),
+
+  myRequests: (phone: string) =>
+    call<{ ok: boolean; requests: QuoteRequest[] }>(
+      `/api/my-requests?phone=${encodeURIComponent(phone)}`,
+    ),
+
+  createRequest: (body: {
+    clientId?: string;
+    clientName: string;
+    clientWhatsapp: string;
+    categoryId: string;
+    scope: Scope;
+    state?: string;
+    city?: string;
+    description: string;
+    photo?: string;
+  }) =>
+    call<{ ok: boolean; id: string; request: QuoteRequest }>('/api/requests', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  registerSupplier: (body: {
+    name: string;
+    whatsapp: string;
+    categoryId: string;
+    city: string;
+    state: string;
+  }) =>
+    call<{ ok: boolean; supplier: { id: string; name: string; status: string }; accessCode: string }>(
+      '/api/suppliers/register',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  supplierEnter: (code: string) =>
+    call<{ ok: boolean; supplier: Supplier }>('/api/supplier-enter', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  supplierFeed: (supplierId: string) =>
+    call<{ ok: boolean; supplier: { id: string; name: string; status: string }; requests: QuoteRequest[] }>(
+      `/api/supplier-feed?supplierId=${encodeURIComponent(supplierId)}`,
+    ),
+
+  sendQuote: (body: {
+    supplierId: string;
+    requestId: string;
+    priceCents: number;
+    leadTimeDays: number;
+    payment: string;
+    message?: string;
+    photo?: string;
+  }) =>
+    call<{ ok: boolean }>('/api/quotes', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  adminStatus: () =>
+    call<{ ok: boolean; isSet: boolean }>('/api/admin', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'status' }),
+    }),
+  adminSetCode: (code: string) =>
+    call<{ ok: boolean }>('/api/admin', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'set-code', code }),
+    }),
+  adminVerify: (code: string) =>
+    call<{ ok: boolean }>('/api/admin', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'verify', code }),
+    }),
+
+  adminData: (code: string) =>
+    call<{ ok: boolean; suppliers: Supplier[]; categories: Category[] }>(
+      `/api/admin-data?code=${encodeURIComponent(code)}`,
+    ),
+  adminApprove: (code: string, supplierId: string) =>
+    call<{ ok: boolean; accessCode: string; message: string }>('/api/admin/approve', {
+      method: 'POST',
+      body: JSON.stringify({ code, supplierId }),
+    }),
+  adminReject: (code: string, supplierId: string) =>
+    call<{ ok: boolean }>('/api/admin/reject', {
+      method: 'POST',
+      body: JSON.stringify({ code, supplierId }),
+    }),
+  adminRemove: (code: string, supplierId: string) =>
+    call<{ ok: boolean }>('/api/admin/remove', {
+      method: 'POST',
+      body: JSON.stringify({ code, supplierId }),
+    }),
+  adminResend: (code: string, supplierId: string) =>
+    call<{ ok: boolean; accessCode: string; message: string }>('/api/admin/resend', {
+      method: 'POST',
+      body: JSON.stringify({ code, supplierId }),
+    }),
+};
+
+export function brl(cents: number): string {
+  return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export function waLink(whatsapp: string, message: string): string {
+  const digits = (whatsapp || '').replace(/\D/g, '');
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+export function onlyDigits(v: string): string {
+  return (v || '').replace(/\D/g, '');
+}
+
+export function fmtPhone(digits: string): string {
+  const d = onlyDigits(digits);
+  if (d.length <= 10) return d.replace(/(\d{2})(\d{4})(\d{0,4})/, '($1) $2-$3').trim();
+  return d.replace(/(\d{2})(\d{5})(\d{0,4})/, '($1) $2-$3').trim();
+}
+
+export function fmtDate(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return iso;
+  }
+}
