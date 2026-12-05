@@ -376,7 +376,9 @@ class PostgresStore implements Store {
     const settings: AdminSettings = { failedAttempts: {} };
     let seeded = false;
     for (const row of set.rows) {
-      if (row.key === 'admin') {
+      // row.value pode ser NULL (ex.: 'admin' salvo antes de existir
+      // código, ou 'throttle' vazio) — nunca leia .hash sem checar.
+      if (row.key === 'admin' && row.value) {
         settings.adminCodeHash = row.value.hash;
         settings.adminCodeSalt = row.value.salt;
       }
