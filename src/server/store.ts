@@ -271,7 +271,7 @@ class MemoryStore implements Store {
   }
   async seed(): Promise<{ created: boolean }> {
     const created = seedInto(this.data);
-    await this.save(this.data);
+    if (created) await this.save(this.data);
     return { created };
   }
 }
@@ -303,7 +303,7 @@ class FileStore implements Store {
   async seed(): Promise<{ created: boolean }> {
     const data = await this.load();
     const created = seedInto(data);
-    await this.save(data);
+    if (created) await this.save(data);
     return { created };
   }
 }
@@ -473,7 +473,7 @@ class PostgresStore implements Store {
   async seed(): Promise<{ created: boolean }> {
     const data = await this.load();
     const created = seedInto(data);
-    await this.save(data);
+    if (created) await this.save(data);
     return { created };
   }
 }
