@@ -10,6 +10,12 @@ interface ApprovedCard {
   message: string;
 }
 
+/** Rótulos dos planos (o Leandro ainda pode trocar por nomes por
+ *  alcance, ex.: Local / Estadual / Nacional — só mudar aqui). */
+type Plan = 'free' | 'basic' | 'complete';
+const PLAN_LABELS: Record<Plan, string> = { free: 'Gratuito', basic: 'Básico', complete: 'Completo' };
+const PLANS: Plan[] = ['free', 'basic', 'complete'];
+
 export default function AdminApp() {
   const [isSet, setIsSet] = useState<boolean | null>(null);
   const [code, setCode] = useState(getAdminCode() || '');
@@ -26,6 +32,12 @@ export default function AdminApp() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [approved, setApproved] = useState<ApprovedCard | null>(null);
+
+  // Plano escolhido na aprovação de cada fornecedor pendente
+  // (padrão: gratuito) e rascunho de troca de plano dos ativos.
+  const [approvePlan, setApprovePlan] = useState<Record<string, Plan>>({});
+  const [planDraft, setPlanDraft] = useState<Record<string, Plan>>({});
+  const [savingPlan, setSavingPlan] = useState<string | null>(null);
 
   // Nova categoria
   const [catName, setCatName] = useState('');
@@ -98,11 +110,11 @@ export default function AdminApp() {
     }
   }
 
-  async function approve(s: Supplier) {
+  async function approve(s: Supplier, plan: Plan) {
     setError('');
     setBusy(true);
     try {
-      const res = await api.adminApprove(code, s.id);
+      const res = await api.adminApprove(code, s.id, plan);
       setApproved({
         supplierName: s.name,
         whatsapp: s.whatsapp,
@@ -116,6 +128,22 @@ export default function AdminApp() {
       setError(err instanceof Error ? err.message : 'Não consegui aprovar.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function setPlan(s: Supplier, plan: Plan) {
+    if ((s.plan || 'free') === plan) return;
+    setError('');
+    setOk('');
+    setSavingPlan(s.id);
+    try {
+      await api.adminSetPlan(code, s.id, plan);
+      setOk(`Plano de ${s.name} alterado para ${PLAN_LABELS[plan]}.`);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui alterar o plano.');
+    } finally {
+      setSavingPlan(null);
     }
   }
 
@@ -282,8 +310,28 @@ export default function AdminApp() {
             <p className="small muted">
               {s.whatsapp || 'sem WhatsApp'} • {s.city}/{s.state} • Escopo: {s.scope === 'cidade' ? 'cidade' : 'estado'}
             </p>
+            <p className="small" style={{ margin: '4px 0 2px' }}>Plano ao aprovar:</p>
+            <div className="chip-row">
+              {PLANS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`chip chip--scope${(approvePlan[s.id] || 'free') === p ? ' active' : ''}`}
+                  onClick={() => setApprovePlan((prev) => ({ ...prev, [s.id]: p }))}
+                >
+                  {PLAN_LABELS[p]}
+                </button>
+              ))}
+            </div>
+            <p className="small muted">
+              {(approvePlan[s.id] || 'free') === 'free'
+                ? 'Gratuito: só vê pedidos da própria cidade e não vê o WhatsApp do cliente.'
+                : (approvePlan[s.id] || 'free') === 'basic'
+                  ? 'Básico: vê pedidos da cidade e do estado, com o WhatsApp do cliente.'
+                  : 'Completo: vê pedidos da cidade, do estado e do Brasil inteiro, com o WhatsApp do cliente.'}
+            </p>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn btn--sm" type="button" onClick={() => void approve(s)} disabled={busy} style={{ flex: 1 }}>
+              <button className="btn btn--sm" type="button" onClick={() => void approve(s, approvePlan[s.id] || 'free')} disabled={busy} style={{ flex: 1 }}>
                 ✅ Aprovar
               </button>
               <button className="btn btn--danger btn--sm" type="button" onClick={() => void reject(s)}>Recusar</button>
@@ -301,7 +349,28 @@ export default function AdminApp() {
             <p className="small muted">
               {s.whatsapp || 'sem WhatsApp'} • {s.city}/{s.state} • Escopo: {s.scope}
               <br />Código: <code>{s.accessCode}</code>
+              <br />Plano: <b>{PLAN_LABELS[s.plan || 'free']}</b>
             </p>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+              <select
+                value={planDraft[s.id] ?? (s.plan || 'free')}
+                onChange={(e) => setPlanDraft((prev) => ({ ...prev, [s.id]: e.target.value as Plan }))}
+                style={{ flex: 1 }}
+                aria-label="Plano do fornecedor"
+              >
+                {PLANS.map((p) => (
+                  <option key={p} value={p}>{PLAN_LABELS[p]}</option>
+                ))}
+              </select>
+              <button
+                className="btn btn--ghost btn--sm"
+                type="button"
+                onClick={() => void setPlan(s, planDraft[s.id] ?? (s.plan || 'free'))}
+                disabled={savingPlan === s.id || (planDraft[s.id] ?? (s.plan || 'free')) === (s.plan || 'free')}
+              >
+                {savingPlan === s.id ? 'Salvando…' : 'Salvar plano'}
+              </button>
+            </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="btn btn--ghost btn--sm" type="button" onClick={() => void resend(s)} style={{ flex: 1 }}>
                 📲 Reenviar código

@@ -23,6 +23,18 @@ import { createHash, randomBytes } from 'node:crypto';
 
 export type Scope = 'brasil' | 'estado' | 'cidade';
 export type SupplierStatus = 'pendente' | 'ativo' | 'recusado';
+/** Plano do fornecedor: 'free' (gratuito), 'basic' (básico, pago 1)
+ *  ou 'complete' (completo, pago 2).
+ *  Visibilidade no feed (por categoria do fornecedor):
+ *  - Gratuito: vê e responde orçamentos SÓ da própria cidade.
+ *  - Básico: vê e responde orçamentos da própria cidade E do estado.
+ *  - Completo: vê e responde orçamentos da cidade, do estado E do
+ *    Brasil inteiro.
+ *  WhatsApp do cliente: só Básico e Completo veem o número e podem
+ *  enviar o orçamento direto no WhatsApp. No Gratuito o orçamento é
+ *  só dentro do app.
+ *  O admin define o plano na aprovação e pode alterar depois. */
+export type SupplierPlan = 'free' | 'basic' | 'complete';
 export type CategoryIcon = 'zap' | 'car' | 'wrench' | 'shirt' | 'home' | 'box';
 
 export interface Category {
@@ -48,6 +60,9 @@ export interface Supplier {
   state: string;
   scope: Scope;
   status: SupplierStatus;
+  /** Plano do fornecedor ('free' | 'basic' | 'complete'). Ausente = 'free'
+   *  (fornecedores criados antes dos planos existirem). */
+  plan?: SupplierPlan;
   /** Código de acesso XXXX-XXXX-XXXX. Guardado em texto para o admin
    *  poder reenviar pelo WhatsApp; nunca exponha em resposta pública
    *  (só admin e o próprio fornecedor logado). */
@@ -271,6 +286,7 @@ export function seedInto(data: StoreData): boolean {
         state: 'SP',
         scope: 'brasil',
         status: 'ativo',
+        plan: 'free',
         accessCode: newAccessCode(),
         createdAt: now,
       });
@@ -285,6 +301,7 @@ export function seedInto(data: StoreData): boolean {
         state: 'SP',
         scope: 'brasil',
         status: 'ativo',
+        plan: 'free',
         accessCode: newAccessCode(),
         createdAt: now,
       });
@@ -338,6 +355,18 @@ export function supplierInScope(supplier: Supplier, req: QuoteRequest): boolean 
 export function publicSupplier(s: Supplier): Omit<Supplier, 'accessCode'> {
   const { accessCode: _accessCode, ...rest } = s;
   return rest;
+}
+
+/** Plano efetivo do fornecedor: ausente ou desconhecido (dados
+ *  antigos, ex.: 'paid' do modelo de dois planos) = 'free'. */
+export function supplierPlan(s: Supplier): SupplierPlan {
+  return s.plan === 'basic' || s.plan === 'complete' ? s.plan : 'free';
+}
+
+/** O fornecedor pode ver o WhatsApp do cliente e chamar direto?
+ *  Só os planos pagos (Básico e Completo). */
+export function supplierCanContactWhatsApp(s: Supplier): boolean {
+  return supplierPlan(s) !== 'free';
 }
 
 /** Versão pública de um pedido (o que o fornecedor vê). */
@@ -518,6 +547,7 @@ CREATE TABLE IF NOT EXISTS qotta_suppliers (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, whatsapp TEXT NOT NULL DEFAULT '',
   category_id TEXT NOT NULL, city TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
   scope TEXT NOT NULL DEFAULT 'cidade', status TEXT NOT NULL DEFAULT 'pendente',
+  plan TEXT NOT NULL DEFAULT 'free',
   access_code TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS qotta_requests (
@@ -538,6 +568,7 @@ CREATE TABLE IF NOT EXISTS qotta_quotes (
 );
 -- Migração para bancos já criados antes dessas colunas existirem
 -- (CREATE TABLE IF NOT EXISTS não altera tabelas existentes).
+ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
 ALTER TABLE qotta_requests ADD COLUMN IF NOT EXISTS dismissed_by JSONB;
 ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_city TEXT;
 ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_state TEXT;
@@ -601,7 +632,9 @@ class PostgresStore implements Store {
       id: s.id as string, name: s.name as string, whatsapp: s.whatsapp as string,
       categoryId: s.category_id as string, city: (s.city as string) || '',
       state: (s.state as string) || '', scope: s.scope as Scope,
-      status: s.status as SupplierStatus, accessCode: s.access_code as string,
+      status: s.status as SupplierStatus,
+      plan: s.plan === 'basic' || s.plan === 'complete' ? (s.plan as SupplierPlan) : 'free',
+      accessCode: s.access_code as string,
       createdAt: new Date(s.created_at as string).toISOString(),
     };
   }
@@ -642,7 +675,9 @@ class PostgresStore implements Store {
         id: s.id as string, name: s.name as string, whatsapp: s.whatsapp as string,
         categoryId: s.category_id as string, city: (s.city as string) || '',
         state: (s.state as string) || '', scope: s.scope as Scope,
-        status: s.status as SupplierStatus, accessCode: s.access_code as string,
+        status: s.status as SupplierStatus,
+        plan: s.plan === 'basic' || s.plan === 'complete' ? (s.plan as SupplierPlan) : 'free',
+        accessCode: s.access_code as string,
         createdAt: new Date(s.created_at as string).toISOString(),
       })),
       requests: req.rows.map((r: Record<string, unknown>) => ({
@@ -685,11 +720,12 @@ class PostgresStore implements Store {
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone`;
       }
       for (const s of data.suppliers) {
-        await client.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,access_code,created_at)
-          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${s.accessCode},${s.createdAt})
+        await client.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,access_code,created_at)
+          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${supplierPlan(s)},${s.accessCode},${s.createdAt})
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, whatsapp = EXCLUDED.whatsapp,
             category_id = EXCLUDED.category_id, city = EXCLUDED.city, state = EXCLUDED.state,
-            scope = EXCLUDED.scope, status = EXCLUDED.status, access_code = EXCLUDED.access_code`;
+            scope = EXCLUDED.scope, status = EXCLUDED.status, plan = EXCLUDED.plan,
+            access_code = EXCLUDED.access_code`;
       }
       for (const r of data.requests) {
         await client.sql`INSERT INTO qotta_requests (id,client_id,client_name,client_whatsapp,category_id,scope,state,city,description,photo,dismissed_by,created_at)
@@ -755,8 +791,8 @@ class PostgresStore implements Store {
     return this.withTx(async (tx) => {
       const found = await tx.sql`SELECT * FROM qotta_suppliers WHERE whatsapp = ${supplier.whatsapp} LIMIT 1`;
       if (found.rows.length > 0) return { supplier: this.mapSupplier(found.rows[0]), created: false };
-      await tx.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,access_code,created_at)
-        VALUES (${supplier.id},${supplier.name},${supplier.whatsapp},${supplier.categoryId},${supplier.city},${supplier.state},${supplier.scope},${supplier.status},${supplier.accessCode},${supplier.createdAt})`;
+      await tx.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,access_code,created_at)
+        VALUES (${supplier.id},${supplier.name},${supplier.whatsapp},${supplier.categoryId},${supplier.city},${supplier.state},${supplier.scope},${supplier.status},${supplierPlan(supplier)},${supplier.accessCode},${supplier.createdAt})`;
       return { supplier, created: true };
     });
   }

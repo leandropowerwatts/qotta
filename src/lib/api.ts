@@ -28,6 +28,10 @@ export interface Supplier {
   state: string;
   scope: Scope;
   status: 'pendente' | 'ativo' | 'recusado';
+  /** Plano do fornecedor: 'free' (Gratuito), 'basic' (Básico) ou
+   *  'complete' (Completo). Ausente = gratuito. Só Básico e Completo
+   *  veem o WhatsApp do cliente. */
+  plan?: 'free' | 'basic' | 'complete';
   accessCode?: string;
   createdAt: string;
 }
@@ -69,6 +73,10 @@ export interface QuoteRequest {
   myQuote?: Quote;
   quotesCount?: number;
   inScope?: boolean;
+  /** true quando o fornecedor pode ver o WhatsApp do cliente e chamar
+   *  direto (plano pago). No plano gratuito o cliente aparece sem o
+   *  número e sem o botão de WhatsApp. */
+  canContactWhatsApp?: boolean;
 }
 
 export const CATEGORY_ICONS: Record<CategoryIcon, string> = {
@@ -167,7 +175,7 @@ export const api = {
     }),
 
   supplierFeed: (supplierId: string) =>
-    call<{ ok: boolean; supplier: { id: string; name: string; status: string }; requests: QuoteRequest[] }>(
+    call<{ ok: boolean; supplier: { id: string; name: string; status: string; plan?: 'free' | 'basic' | 'complete'; canContactWhatsApp?: boolean }; requests: QuoteRequest[] }>(
       `/api/supplier-feed?supplierId=${encodeURIComponent(supplierId)}`,
     ),
 
@@ -226,10 +234,16 @@ export const api = {
     call<{ ok: boolean; suppliers: Supplier[]; categories: Category[] }>(
       `/api/admin-data?code=${encodeURIComponent(code)}`,
     ),
-  adminApprove: (code: string, supplierId: string) =>
+  adminApprove: (code: string, supplierId: string, plan?: 'free' | 'basic' | 'complete') =>
     call<{ ok: boolean; accessCode: string; message: string }>('/api/admin-approve', {
       method: 'POST',
-      body: JSON.stringify({ code, supplierId }),
+      body: JSON.stringify({ code, supplierId, plan: plan || 'free' }),
+    }),
+  /** Admin altera o plano de um fornecedor (gratuito, básico ou completo). */
+  adminSetPlan: (code: string, supplierId: string, plan: 'free' | 'basic' | 'complete') =>
+    call<{ ok: boolean; supplier: { id: string; name: string; status: string; plan: 'free' | 'basic' | 'complete' } }>('/api/admin-set-plan', {
+      method: 'POST',
+      body: JSON.stringify({ code, supplierId, plan }),
     }),
   adminReject: (code: string, supplierId: string) =>
     call<{ ok: boolean }>('/api/admin-reject', {

@@ -41,6 +41,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     state,
     scope,
     status: 'pendente' as const,
+    plan: 'free' as const,
     accessCode: newAccessCode(),
     createdAt: new Date().toISOString(),
   };

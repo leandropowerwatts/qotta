@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  api, brl, fmtDate, fmtPhone, onlyDigits,
+  api, brl, fmtDate, fmtPhone, onlyDigits, waLink,
 } from '../lib/api';
 import type { Category, QuoteRequest, Supplier } from '../lib/api';
 import {
@@ -68,6 +68,11 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   const loadFeed = useCallback(async (id: string) => {
     try {
       const data = await api.supplierFeed(id);
+      // O plano pode ter mudado no admin depois do login: mantém o
+      // plano do fornecedor atualizado com o que a API devolve.
+      if (data.supplier?.plan) {
+        setSupplierState((prev) => (prev ? { ...prev, plan: data.supplier.plan } : prev));
+      }
       const ids = data.requests.map((r) => r.id);
       if (firstPoll.current) {
         firstPoll.current = false;
@@ -296,7 +301,15 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
         <div className="alert alert--ok" style={{ marginBottom: 8 }}>
           ✅ Cadastro aprovado — sua empresa está ativa e recebendo pedidos.
         </div>
-        <p className="muted">{supplier.city}/{supplier.state} • Escopo: {supplier.scope === 'brasil' ? 'Brasil todo' : supplier.scope === 'estado' ? 'seu estado' : 'sua cidade'}</p>
+        <p className="muted">
+          {supplier.city}/{supplier.state} • Escopo: {supplier.scope === 'brasil' ? 'Brasil todo' : supplier.scope === 'estado' ? 'seu estado' : 'sua cidade'}
+          <br />
+          Plano: {supplier.plan === 'complete'
+            ? '💎 Completo — você vê orçamentos da sua cidade, do seu estado e do Brasil inteiro, e vê o WhatsApp do cliente para enviar o orçamento direto no WhatsApp.'
+            : supplier.plan === 'basic'
+              ? '⭐ Básico — você vê orçamentos da sua cidade e do seu estado, e vê o WhatsApp do cliente para enviar o orçamento direto no WhatsApp.'
+              : '🆓 Gratuito — você vê e responde orçamentos só da sua cidade, aqui no app. O WhatsApp do cliente só aparece nos planos pagos.'}
+        </p>
         <button className="linklike" type="button" onClick={logout}>Sair</button>
       </div>
 
@@ -307,7 +320,11 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
         <div className="card"><p className="muted">Nenhum pedido na sua categoria por enquanto. Assim que um cliente pedir, aparece aqui — com som e voz.</p></div>
       )}
 
-      {feed.map((r) => (
+      {feed.map((r) => {
+        // Fonte da verdade é a API (canContactWhatsApp vem no feed);
+        // o plano do fornecedor logado é o fallback.
+        const canContact = r.canContactWhatsApp ?? (supplier.plan === 'basic' || supplier.plan === 'complete');
+        return (
         <div className="card" key={r.id}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <h3>{r.categoryName || 'Pedido'}</h3>
@@ -315,7 +332,10 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
               ? <span className="badge badge--green">📍 Na sua região</span>
               : <span className="badge badge--amber">🌎 Fora da sua região</span>}
           </div>
-          <p className="small muted">{fmtDate(r.createdAt)} • {r.clientName} • {fmtPhone(r.clientWhatsapp)}</p>
+          <p className="small muted">
+            {fmtDate(r.createdAt)} • {r.clientName}
+            {canContact && r.clientWhatsapp ? ` • ${fmtPhone(r.clientWhatsapp)}` : ''}
+          </p>
           {!r.inScope && (
             <div className="alert alert--warn">
               Pedido fora da sua região — você também pode responder. O cliente sabe que você é de outra região e decide se compra (envio pela internet).
@@ -327,6 +347,22 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
             Escopo do cliente: {r.scope === 'brasil' ? 'Brasil todo' : r.scope === 'estado' ? `estado ${r.state}` : `${r.city}/${r.state}`}
             {(r.quotesCount ?? 0) > 0 && ` • ${r.quotesCount} orçamento(s) enviado(s)`}
           </p>
+
+          {canContact && r.clientWhatsapp ? (
+            <div style={{ marginTop: 8 }}>
+              <a
+                className="btn btn--ghost"
+                href={waLink(r.clientWhatsapp, `Olá ${r.clientName}! Aqui é da ${supplier.name}. Vi seu pedido de orçamento no Qotta e vou te enviar minha proposta.`)}
+                target="_blank"
+                rel="noreferrer"
+                style={{ textDecoration: 'none', textAlign: 'center' }}
+              >
+                💬 Chamar no WhatsApp
+              </a>
+            </div>
+          ) : (
+            <p className="small muted">🔒 O WhatsApp do cliente é exclusivo dos planos pagos (Básico e Completo) — responda o orçamento aqui no app.</p>
+          )}
 
           {r.myQuote && openQuote !== r.id && (
             <div className="alert alert--ok">
@@ -391,7 +427,8 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
             </div>
           )}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

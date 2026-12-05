@@ -1,11 +1,19 @@
 import { getStore, newAccessCode } from '../_lib/store.js';
 import { json, readBody, str, unauthorized, verifyAdmin } from '../_lib/http.js';
 import type { ApiRequest, ApiResponse } from '../_lib/http.js';
+import type { SupplierPlan } from '../_lib/store.js';
 
-function approveMessage(supplierName: string, code: string): string {
+function approveMessage(supplierName: string, code: string, plan: SupplierPlan): string {
+  const planLine =
+    plan === 'complete'
+      ? 'Seu plano é o COMPLETO: você vê e responde orçamentos da sua cidade, do seu estado e do Brasil inteiro, e vê o WhatsApp do cliente para enviar o orçamento direto no WhatsApp dele. 🎉'
+      : plan === 'basic'
+        ? 'Seu plano é o BÁSICO: você vê e responde orçamentos da sua cidade e do seu estado, e vê o WhatsApp do cliente para enviar o orçamento direto no WhatsApp dele. 🎉'
+        : 'Seu plano é o GRATUITO: você vê e responde orçamentos só da sua cidade, dentro do app. O WhatsApp do cliente só aparece nos planos pagos.';
   return (
     `Olá! Aqui é da Qotta — Orçamento Digital. 🎉\n\n` +
     `Boa notícia: o cadastro da ${supplierName} foi APROVADO! ✅\n\n` +
+    `${planLine}\n\n` +
     `Seu código de acesso é: ${code}\n\n` +
     `Para entrar na área do fornecedor, abra o app Qotta, toque em "Fornecedor" e digite esse código. ` +
     `Lá você recebe os pedidos de orçamento dos clientes e responde com preço, prazo e forma de pagamento.\n\n` +
@@ -14,8 +22,9 @@ function approveMessage(supplierName: string, code: string): string {
 }
 
 /**
- * POST /api/admin/approve { code, supplierId } — admin aprova um cadastro.
- * Ativa o fornecedor e GERA um novo código de acesso XXXX-XXXX-XXXX.
+ * POST /api/admin/approve { code, supplierId, plan? } — admin aprova um cadastro.
+ * Ativa o fornecedor, define o plano ('free' | 'basic' | 'complete',
+ * padrão 'free') e GERA um novo código de acesso XXXX-XXXX-XXXX.
  * Devolve o código e a mensagem de aprovação pronta para o WhatsApp;
  * o front abre o wa.me do fornecedor com a mensagem já escrita.
  */
@@ -24,6 +33,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const body = await readBody(req);
   const code = str(body.code);
   const supplierId = str(body.supplierId);
+  const rawPlan = str(body.plan);
+  const plan: SupplierPlan = rawPlan === 'basic' || rawPlan === 'complete' ? rawPlan : 'free';
   const store = getStore();
   const data = await store.load();
   const admin = verifyAdmin(data.settings, code);
@@ -34,12 +45,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const supplier = data.suppliers.find((s) => s.id === supplierId);
   if (!supplier) return json(res, 404, { ok: false, error: 'Fornecedor não encontrado.' });
   supplier.status = 'ativo';
+  supplier.plan = plan;
   supplier.accessCode = newAccessCode();
   await store.save(data);
   return json(res, 200, {
     ok: true,
-    supplier: { id: supplier.id, name: supplier.name, status: supplier.status },
+    supplier: { id: supplier.id, name: supplier.name, status: supplier.status, plan: supplier.plan },
     accessCode: supplier.accessCode,
-    message: approveMessage(supplier.name, supplier.accessCode),
+    message: approveMessage(supplier.name, supplier.accessCode, plan),
   });
 }

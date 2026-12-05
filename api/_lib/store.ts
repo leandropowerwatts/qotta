@@ -1,9 +1,9 @@
 export {
   getStore, hashCode, newAccessCode, onlyDigits, uid, waLink,
   checkThrottle, recordFailure, recordSuccess, seedInto, emptyData,
-  supplierInScope, publicSupplier,
+  supplierInScope, supplierPlan, supplierCanContactWhatsApp, publicSupplier,
 } from '../../src/server/store.js';
 export type {
   AdminSettings, Category, CategoryIcon, Client, Quote, QuoteRequest,
-  Scope, Store, StoreData, Supplier, SupplierStatus,
+  Scope, Store, StoreData, Supplier, SupplierPlan, SupplierStatus,
 } from '../../src/server/store.js';
