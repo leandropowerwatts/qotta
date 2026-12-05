@@ -1,6 +1,6 @@
-import { getStore } from '../_lib/store';
-import { json } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore } from '../_lib/store.js';
+import { json } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 export default async function handler(_req: ApiRequest, res: ApiResponse) {
   const store = getStore();

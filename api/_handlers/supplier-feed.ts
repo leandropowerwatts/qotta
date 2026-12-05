@@ -1,6 +1,6 @@
-import { getStore, supplierInScope } from '../_lib/store';
-import { badRequest, json, queryStr } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore, supplierInScope } from '../_lib/store.js';
+import { badRequest, json, queryStr } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * GET /api/supplier-feed?supplierId= — pedidos da categoria do fornecedor.

@@ -1,5 +1,5 @@
-import { json, notFound } from './_lib/http';
-import type { ApiRequest, ApiResponse } from './_lib/http';
+import { json, notFound } from './_lib/http.js';
+import type { ApiRequest, ApiResponse } from './_lib/http.js';
 
 type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void>;
 
@@ -23,22 +23,22 @@ type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void>;
  *  /api/admin/remove, /api/admin/resend
  */
 const loaders: Record<string, () => Promise<{ default: Handler }>> = {
-  health: () => import('./_handlers/health'),
-  seed: () => import('./_handlers/seed'),
-  categories: () => import('./_handlers/categories'),
-  'client-enter': () => import('./_handlers/client-enter'),
-  'my-requests': () => import('./_handlers/my-requests'),
-  requests: () => import('./_handlers/requests'),
-  quotes: () => import('./_handlers/quotes'),
-  'supplier-enter': () => import('./_handlers/supplier-enter'),
-  'supplier-feed': () => import('./_handlers/supplier-feed'),
-  'suppliers/register': () => import('./_handlers/suppliers-register'),
-  admin: () => import('./_handlers/admin'),
-  'admin-data': () => import('./_handlers/admin-data'),
-  'admin/approve': () => import('./_handlers/admin-approve'),
-  'admin/reject': () => import('./_handlers/admin-reject'),
-  'admin/remove': () => import('./_handlers/admin-remove'),
-  'admin/resend': () => import('./_handlers/admin-resend'),
+  health: () => import('./_handlers/health.js'),
+  seed: () => import('./_handlers/seed.js'),
+  categories: () => import('./_handlers/categories.js'),
+  'client-enter': () => import('./_handlers/client-enter.js'),
+  'my-requests': () => import('./_handlers/my-requests.js'),
+  requests: () => import('./_handlers/requests.js'),
+  quotes: () => import('./_handlers/quotes.js'),
+  'supplier-enter': () => import('./_handlers/supplier-enter.js'),
+  'supplier-feed': () => import('./_handlers/supplier-feed.js'),
+  'suppliers/register': () => import('./_handlers/suppliers-register.js'),
+  admin: () => import('./_handlers/admin.js'),
+  'admin-data': () => import('./_handlers/admin-data.js'),
+  'admin/approve': () => import('./_handlers/admin-approve.js'),
+  'admin/reject': () => import('./_handlers/admin-reject.js'),
+  'admin/remove': () => import('./_handlers/admin-remove.js'),
+  'admin/resend': () => import('./_handlers/admin-resend.js'),
 };
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {

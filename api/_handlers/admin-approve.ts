@@ -1,6 +1,6 @@
-import { getStore, newAccessCode } from '../_lib/store';
-import { json, readBody, str, unauthorized, verifyAdmin } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore, newAccessCode } from '../_lib/store.js';
+import { json, readBody, str, unauthorized, verifyAdmin } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 function approveMessage(supplierName: string, code: string): string {
   return (

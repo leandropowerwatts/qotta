@@ -1,7 +1,7 @@
-import { getStore, onlyDigits, uid } from '../_lib/store';
-import { badRequest, json, readBody, str, validPhoto } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
-import type { Scope } from '../_lib/store';
+import { getStore, onlyDigits, uid } from '../_lib/store.js';
+import { badRequest, json, readBody, str, validPhoto } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
+import type { Scope } from '../_lib/store.js';
 
 /**
  * POST /api/requests — cliente cria um pedido de orçamento.

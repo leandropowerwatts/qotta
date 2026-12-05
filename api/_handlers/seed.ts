@@ -1,6 +1,6 @@
-import { getStore } from '../_lib/store';
-import { json, readBody } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore } from '../_lib/store.js';
+import { json, readBody } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * POST /api/seed — roda o seed inicial uma única vez: categorias

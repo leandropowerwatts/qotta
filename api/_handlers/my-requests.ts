@@ -1,6 +1,6 @@
-import { getStore, onlyDigits, supplierInScope } from '../_lib/store';
-import { badRequest, json, queryStr } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore, onlyDigits, supplierInScope } from '../_lib/store.js';
+import { badRequest, json, queryStr } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * GET /api/my-requests?phone= — pedidos do cliente com os orçamentos

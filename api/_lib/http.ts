@@ -3,8 +3,8 @@ import {
   hashCode,
   recordFailure,
   recordSuccess,
-} from '../../src/server/store';
-import type { AdminSettings, Supplier } from '../../src/server/store';
+} from '../../src/server/store.js';
+import type { AdminSettings, Supplier } from '../../src/server/store.js';
 
 /** Tipos mínimos compatíveis com as funções serverless da Vercel,
  *  sem depender do pacote @vercel/node. */

@@ -9,7 +9,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default async function handler(_req: any, res: any): Promise<void> {
   try {
-    const { getStore } = await import('./_lib/store');
+    const { getStore } = await import('./_lib/store.js');
     const store = getStore();
     const data = await store.load();
     res.status(200).json({

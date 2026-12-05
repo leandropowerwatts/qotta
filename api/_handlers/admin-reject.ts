@@ -1,6 +1,6 @@
-import { getStore } from '../_lib/store';
-import { json, readBody, str, unauthorized, verifyAdmin } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore } from '../_lib/store.js';
+import { json, readBody, str, unauthorized, verifyAdmin } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * POST /api/admin/reject { code, supplierId } — admin recusa um cadastro.

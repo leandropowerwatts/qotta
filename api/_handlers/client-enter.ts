@@ -1,6 +1,6 @@
-import { getStore, onlyDigits, uid } from '../_lib/store';
-import { badRequest, json, readBody, str } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore, onlyDigits, uid } from '../_lib/store.js';
+import { badRequest, json, readBody, str } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * POST /api/client-enter { phone, name? } — login do cliente por telefone.

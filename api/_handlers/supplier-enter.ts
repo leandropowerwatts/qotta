@@ -1,8 +1,8 @@
-import { getStore } from '../_lib/store';
+import { getStore } from '../_lib/store.js';
 import {
   json, readBody, str, unauthorized, verifySupplierCodeAnyStatus,
-} from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+} from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * POST /api/supplier-enter { code } — login do fornecedor pelo código.

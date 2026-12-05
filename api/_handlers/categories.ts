@@ -1,9 +1,9 @@
-import { getStore, uid } from '../_lib/store';
+import { getStore, uid } from '../_lib/store.js';
 import {
   badRequest, json, readBody, str, unauthorized, verifyAdmin,
-} from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
-import type { CategoryIcon } from '../_lib/store';
+} from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
+import type { CategoryIcon } from '../_lib/store.js';
 
 const ICONS: CategoryIcon[] = ['zap', 'car', 'wrench', 'shirt', 'home', 'box'];
 

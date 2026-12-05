@@ -1,8 +1,8 @@
-import { getStore, onlyDigits, uid } from '../_lib/store';
+import { getStore, onlyDigits, uid } from '../_lib/store.js';
 import {
   badRequest, json, notFound, readBody, str, validPhoto,
-} from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+} from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * POST /api/quotes — fornecedor ATIVO envia (ou atualiza) um orçamento.

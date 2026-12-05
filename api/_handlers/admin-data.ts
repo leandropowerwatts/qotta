@@ -1,6 +1,6 @@
-import { getStore } from '../_lib/store';
-import { json, queryStr, unauthorized, verifyAdmin } from '../_lib/http';
-import type { ApiRequest, ApiResponse } from '../_lib/http';
+import { getStore } from '../_lib/store.js';
+import { json, queryStr, unauthorized, verifyAdmin } from '../_lib/http.js';
+import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 
 /**
  * GET /api/admin-data?code= — painel do administrador.
