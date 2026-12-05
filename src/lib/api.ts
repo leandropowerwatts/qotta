@@ -149,7 +149,7 @@ export const api = {
     state: string;
   }) =>
     call<{ ok: boolean; supplier: { id: string; name: string; status: string }; accessCode: string }>(
-      '/api/suppliers/register',
+      '/api/suppliers-register',
       { method: 'POST', body: JSON.stringify(body) },
     ),
 
@@ -199,22 +199,22 @@ export const api = {
       `/api/admin-data?code=${encodeURIComponent(code)}`,
     ),
   adminApprove: (code: string, supplierId: string) =>
-    call<{ ok: boolean; accessCode: string; message: string }>('/api/admin/approve', {
+    call<{ ok: boolean; accessCode: string; message: string }>('/api/admin-approve', {
       method: 'POST',
       body: JSON.stringify({ code, supplierId }),
     }),
   adminReject: (code: string, supplierId: string) =>
-    call<{ ok: boolean }>('/api/admin/reject', {
+    call<{ ok: boolean }>('/api/admin-reject', {
       method: 'POST',
       body: JSON.stringify({ code, supplierId }),
     }),
   adminRemove: (code: string, supplierId: string) =>
-    call<{ ok: boolean }>('/api/admin/remove', {
+    call<{ ok: boolean }>('/api/admin-remove', {
       method: 'POST',
       body: JSON.stringify({ code, supplierId }),
     }),
   adminResend: (code: string, supplierId: string) =>
-    call<{ ok: boolean; accessCode: string; message: string }>('/api/admin/resend', {
+    call<{ ok: boolean; accessCode: string; message: string }>('/api/admin-resend', {
       method: 'POST',
       body: JSON.stringify({ code, supplierId }),
     }),

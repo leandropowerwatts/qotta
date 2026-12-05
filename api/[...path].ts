@@ -15,12 +15,16 @@ type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void>;
  * ausente no bundle), o erro vira JSON 500 com a mensagem — e não
  * FUNCTION_INVOCATION_FAILED na carga inicial da função.
  *
- * Rotas atendidas (as mesmas de antes):
+ * Rotas atendidas (as mesmas de antes). TODAS com UM único segmento
+ * após /api/: a Vercel não roteia caminhos de 2 segmentos
+ * (/api/admin/approve, /api/suppliers/register) para o catch-all —
+ * eles caem em 404 na borda. Por isso os antigos /admin/* e
+ * /suppliers/register viraram /admin-* e /suppliers-register.
  *  /api/health, /api/seed, /api/categories, /api/client-enter,
  *  /api/my-requests, /api/requests, /api/quotes, /api/supplier-enter,
- *  /api/supplier-feed, /api/suppliers/register, /api/admin,
- *  /api/admin-data, /api/admin/approve, /api/admin/reject,
- *  /api/admin/remove, /api/admin/resend
+ *  /api/supplier-feed, /api/suppliers-register, /api/admin,
+ *  /api/admin-data, /api/admin-approve, /api/admin-reject,
+ *  /api/admin-remove, /api/admin-resend
  */
 const loaders: Record<string, () => Promise<{ default: Handler }>> = {
   health: () => import('./_handlers/health.js'),
@@ -32,13 +36,13 @@ const loaders: Record<string, () => Promise<{ default: Handler }>> = {
   quotes: () => import('./_handlers/quotes.js'),
   'supplier-enter': () => import('./_handlers/supplier-enter.js'),
   'supplier-feed': () => import('./_handlers/supplier-feed.js'),
-  'suppliers/register': () => import('./_handlers/suppliers-register.js'),
+  'suppliers-register': () => import('./_handlers/suppliers-register.js'),
   admin: () => import('./_handlers/admin.js'),
   'admin-data': () => import('./_handlers/admin-data.js'),
-  'admin/approve': () => import('./_handlers/admin-approve.js'),
-  'admin/reject': () => import('./_handlers/admin-reject.js'),
-  'admin/remove': () => import('./_handlers/admin-remove.js'),
-  'admin/resend': () => import('./_handlers/admin-resend.js'),
+  'admin-approve': () => import('./_handlers/admin-approve.js'),
+  'admin-reject': () => import('./_handlers/admin-reject.js'),
+  'admin-remove': () => import('./_handlers/admin-remove.js'),
+  'admin-resend': () => import('./_handlers/admin-resend.js'),
 };
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
