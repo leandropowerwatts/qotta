@@ -8,6 +8,8 @@ export interface Category {
   name: string;
   icon: CategoryIcon;
   createdAt: string;
+  /** Quantos fornecedores ativos há nessa categoria (0 = ninguém para responder ainda). */
+  activeSuppliers?: number;
 }
 
 export interface Client {
@@ -36,6 +38,9 @@ export interface Quote {
   supplierId: string;
   supplierName: string;
   supplierWhatsapp: string;
+  /** Cidade/estado do fornecedor (mostrados ao cliente junto ao orçamento). */
+  supplierCity?: string;
+  supplierState?: string;
   priceCents: number;
   leadTimeDays: number;
   payment: string;
@@ -136,7 +141,7 @@ export const api = {
     description: string;
     photo?: string;
   }) =>
-    call<{ ok: boolean; id: string; request: QuoteRequest }>('/api/requests', {
+    call<{ ok: boolean; id: string; request: QuoteRequest; activeSuppliers?: number }>('/api/requests', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

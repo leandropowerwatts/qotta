@@ -9,6 +9,29 @@ import AdminApp from './components/AdminApp';
 
 type Tab = 'inicio' | 'cliente' | 'fornecedor' | 'admin';
 
+const TABS: Tab[] = ['inicio', 'cliente', 'fornecedor', 'admin'];
+const TAB_KEY = 'qotta_tab';
+
+/** Aba lida da URL (#/cliente, #/fornecedor, #/admin). */
+function tabFromHash(): Tab | null {
+  const h = window.location.hash.replace(/^#\/?/, '').split('/')[0];
+  return (TABS as string[]).includes(h) ? (h as Tab) : null;
+}
+
+/** Aba lembrada no aparelho (reserva, caso a URL venha sem hash). */
+function tabFromStorage(): Tab | null {
+  try {
+    const t = localStorage.getItem(TAB_KEY);
+    return (TABS as string[]).includes(t || '') ? (t as Tab) : null;
+  } catch {
+    return null;
+  }
+}
+
+function hashFor(t: Tab): string {
+  return t === 'inicio' ? '' : `#/${t}`;
+}
+
 interface Banner {
   message: string;
   sub: string;
@@ -16,7 +39,11 @@ interface Banner {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('inicio');
+  // A aba ativa sobrevive ao refresh: ela é restaurada da URL
+  // (#/cliente, #/fornecedor, #/admin) ou, como reserva, do aparelho.
+  // Antes ela vivia só no estado do React, então atualizar a página
+  // sempre voltava para a home — mesmo com a sessão ainda válida.
+  const [tab, setTab] = useState<Tab>(() => tabFromHash() ?? tabFromStorage() ?? 'inicio');
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoriesError, setCategoriesError] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -32,6 +59,29 @@ export default function App() {
         setCategoriesError(err instanceof Error ? err.message : 'Não consegui carregar as categorias.');
       });
   }
+
+  // Mantém a aba sincronizada com a URL: voltar/avançar do navegador
+  // e edição manual do hash também trocam de aba. Na abertura, se a
+  // URL veio sem hash mas o aparelho lembra uma aba, restaura ela.
+  useEffect(() => {
+    if (!tabFromHash()) {
+      const remembered = tabFromStorage();
+      if (remembered && remembered !== 'inicio') {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/${remembered}`);
+      }
+    }
+    const sync = () => {
+      const t = tabFromHash();
+      if (t) setTab(t);
+    };
+    window.addEventListener('hashchange', sync);
+    window.addEventListener('popstate', sync);
+    return () => {
+      window.removeEventListener('hashchange', sync);
+      window.removeEventListener('popstate', sync);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Seed inicial + categorias (uma única vez por abertura).
   useEffect(() => {
@@ -70,6 +120,15 @@ export default function App() {
 
   function goTo(t: Tab) {
     setTab(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      /* sem armazenamento no aparelho — a URL continua valendo */
+    }
+    const h = hashFor(t);
+    if (window.location.hash !== h) {
+      window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${h}`);
+    }
     if (t === 'cliente') setClientBadge(0);
     if (t === 'fornecedor') setSupplierBadge(0);
     setBanner(null);

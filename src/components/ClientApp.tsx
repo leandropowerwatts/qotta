@@ -42,6 +42,11 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
   const [photo, setPhoto] = useState<string | undefined>(undefined);
   const [photoBusy, setPhotoBusy] = useState(false);
 
+  /** Quantos fornecedores ativos há na categoria (0 = ninguém para responder ainda). */
+  const activeSuppliersOf = (id: string) =>
+    categories.find((c) => c.id === id)?.activeSuppliers ?? 0;
+  const selectedCategory = categories.find((c) => c.id === categoryId);
+
   const loadRequests = useCallback(async () => {
     if (!client) return;
     try {
@@ -117,7 +122,7 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
     setOk('');
     setBusy(true);
     try {
-      await api.createRequest({
+      const res = await api.createRequest({
         clientId: client.id,
         clientName: client.name,
         clientWhatsapp: client.phone,
@@ -128,7 +133,11 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
         description,
         photo,
       });
-      setOk('Pedido enviado! Os fornecedores vão responder e você vê os orçamentos em "Meus pedidos".');
+      if (res.activeSuppliers === 0) {
+        setOk('Pedido enviado! Atenção: ainda não há fornecedores ativos nessa categoria — seu pedido fica aguardando e aparece para o primeiro fornecedor que se cadastrar nela. Assim que alguém responder, você vê o orçamento em "Meus pedidos".');
+      } else {
+        setOk('Pedido enviado! Os fornecedores vão responder e você vê os orçamentos em "Meus pedidos".');
+      }
       setDescription('');
       setPhoto(undefined);
       setCategoryId('');
@@ -249,6 +258,13 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
               ))}
             </div>
             {categories.length === 0 && <p className="muted">Carregando categorias…</p>}
+            {selectedCategory && (selectedCategory.activeSuppliers ?? 0) === 0 && (
+              <div className="alert alert--warn" style={{ marginTop: 10 }}>
+                ⚠️ Ainda não há fornecedores ativos em {selectedCategory.name}. Você pode
+                enviar mesmo assim — seu pedido fica aguardando e aparece para o primeiro
+                fornecedor que se cadastrar nessa categoria.
+              </div>
+            )}
           </div>
 
           <div className="field">
@@ -316,7 +332,15 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
               {r.photo && <img className="photo-preview" src={r.photo} alt="Foto do pedido" />}
               <p>{r.description}</p>
               {(r.quotes || []).length === 0 && (
-                <div className="alert alert--info">Aguardando orçamentos… os fornecedores vão responder aqui.</div>
+                activeSuppliersOf(r.categoryId) === 0 ? (
+                  <div className="alert alert--warn">
+                    ⚠️ Ainda não há fornecedores ativos nessa categoria. Seu pedido fica
+                    aguardando — assim que um fornecedor se cadastrar, ele recebe seu
+                    pedido e responde aqui.
+                  </div>
+                ) : (
+                  <div className="alert alert--info">Aguardando orçamentos… os fornecedores vão responder aqui.</div>
+                )
               )}
               {(r.quotes || []).map((q, i) => (
                 <div key={q.id} className={`quote-card${i === 0 ? ' quote-card--best' : ''}${q.inScope === false ? ' quote-card--out' : ''}`}>
@@ -325,6 +349,7 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
                     <div>
                       <b>{q.supplierName}</b>
                       <div className="small muted">
+                        {q.supplierCity && `📍 ${q.supplierCity}${q.supplierState ? `/${q.supplierState}` : ''} • `}
                         {i === 0 && '⭐ Menor preço • '}
                         Prazo: {q.leadTimeDays} {q.leadTimeDays === 1 ? 'dia' : 'dias'} • {q.payment}
                       </div>
@@ -332,7 +357,8 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
                   </div>
                   {q.inScope === false && (
                     <div className="alert alert--warn" style={{ marginBottom: 8 }}>
-                      ⚠️ Não havia fornecedor da sua cidade/estado com esse produto.
+                      ⚠️ Não encontramos na sua cidade, mas encontramos
+                      {q.supplierCity ? ` em ${q.supplierCity}${q.supplierState ? `/${q.supplierState}` : ''}` : ' em outra cidade'}.
                       Este fornecedor é de outra região — o envio é pela internet.
                       Veja o preço e a peça e decida se vale a pena comprar.
                     </div>

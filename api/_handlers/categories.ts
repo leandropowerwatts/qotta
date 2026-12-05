@@ -20,7 +20,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const data = await store.load();
 
   if (req.method === 'GET') {
-    return json(res, 200, { ok: true, categories: data.categories });
+    // Cada categoria traz quantos fornecedores ATIVOS ela tem — o
+    // cliente precisa saber quando uma categoria ainda não tem ninguém
+    // para responder (o pedido ficaria aguardando em silêncio).
+    const categories = data.categories.map((c) => ({
+      ...c,
+      activeSuppliers: data.suppliers.filter(
+        (s) => s.categoryId === c.id && s.status === 'ativo',
+      ).length,
+    }));
+    return json(res, 200, { ok: true, categories });
   }
   if (req.method !== 'POST') return json(res, 405, { ok: false, error: 'Método não suportado' });
 

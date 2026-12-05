@@ -30,6 +30,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return {
           ...q,
           inScope: supplier ? supplierInScope(supplier, r) : true,
+          // Cidade do fornecedor (cobre também orçamentos antigos,
+          // criados antes de a cidade ser carimbada no orçamento).
+          supplierCity: q.supplierCity || supplier?.city,
+          supplierState: q.supplierState || supplier?.state,
         };
       })
       .sort((a, b) => a.priceCents - b.priceCents);

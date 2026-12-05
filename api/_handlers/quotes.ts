@@ -54,6 +54,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     existing.payment = payment;
     existing.message = message || undefined;
     existing.photo = photo;
+    existing.supplierCity = supplier.city;
+    existing.supplierState = supplier.state;
     existing.createdAt = new Date().toISOString();
   } else {
     data.quotes.push({
@@ -62,6 +64,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       supplierId: supplier.id,
       supplierName: supplier.name,
       supplierWhatsapp: onlyDigits(supplier.whatsapp),
+      supplierCity: supplier.city,
+      supplierState: supplier.state,
       priceCents: Math.round(priceCents),
       leadTimeDays: Math.round(leadTimeDays),
       payment,

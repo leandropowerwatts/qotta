@@ -75,6 +75,9 @@ export interface Quote {
   supplierId: string;
   supplierName: string;
   supplierWhatsapp: string;
+  /** Cidade/estado do fornecedor na hora do orçamento (mostrado ao cliente). */
+  supplierCity?: string;
+  supplierState?: string;
   priceCents: number;
   leadTimeDays: number;
   payment: string;
@@ -116,7 +119,12 @@ export interface Store {
    * As escritas rodam serializadas por advisory lock no Postgres.
    */
   save(data: StoreData): Promise<void>;
-  /** Roda o seed inicial uma única vez. Idempotente. */
+  /**
+   * Roda o seed inicial uma única vez + o reparo de fornecedores seed
+   * órfãos. Idempotente. `created` é true quando fez alguma alteração
+   * (criou os dados iniciais ou reparou um fornecedor) — nesse caso
+   * quem chama grava o estado.
+   */
   seed(): Promise<{ created: boolean }>;
   /** Remove uma categoria por id (e só ela). */
   deleteCategory(id: string): Promise<void>;
@@ -212,8 +220,9 @@ export function emptyData(): StoreData {
 }
 
 /**
- * Seed inicial (uma única vez). NÃO inclui código de admin — o admin
- * define o próprio código no primeiro uso.
+ * Seed inicial (uma única vez) + reparo de fornecedores seed órfãos.
+ * NÃO inclui código de admin — o admin define o próprio código no
+ * primeiro uso.
  * Categorias (6, definidas por Leandro em 2026-12-05): "Resistência Elétrica"
  * (zap), "Loja de motos" (car), "Autopeças" (wrench), "Carros" (car),
  * "Construção Civil" (home) e "Roupas e Moda" (shirt).
@@ -223,55 +232,83 @@ export function emptyData(): StoreData {
  * a cada abertura), os dois geram as MESMAS linhas e o upsert converge
  * para 6 categorias e 2 fornecedores — com ids aleatórios, cada seed
  * criaria um conjunto diferente e o banco terminaria com 12 categorias.
+ *
+ * Retorna true quando fez ALGUMA alteração (criou o seed inicial ou
+ * reparou um fornecedor órfão) — quem chama salva o estado nesse caso.
  */
 export function seedInto(data: StoreData): boolean {
-  if (data.seeded) return false;
-  const now = new Date().toISOString();
-  // Guarda extra por nome: mesmo que a flag `seeded` se perca, um
-  // re-seed nunca duplica uma categoria ou fornecedor que já existe.
-  const hasCat = (name: string) =>
-    data.categories.some((c) => c.name.toLowerCase() === name.toLowerCase());
-  const hasSup = (name: string) =>
-    data.suppliers.some((s) => s.name.toLowerCase() === name.toLowerCase());
-  const catResistencia: Category = { id: 'cat-resistencia', name: 'Resistência Elétrica', icon: 'zap', createdAt: now };
-  const catMotos: Category = { id: 'cat-motos', name: 'Loja de motos', icon: 'car', createdAt: now };
-  const catAutopecas: Category = { id: 'cat-autopecas', name: 'Autopeças', icon: 'wrench', createdAt: now };
-  const catCarros: Category = { id: 'cat-carros', name: 'Carros', icon: 'car', createdAt: now };
-  const catConstrucao: Category = { id: 'cat-construcao', name: 'Construção Civil', icon: 'home', createdAt: now };
-  const catRoupas: Category = { id: 'cat-roupas', name: 'Roupas e Moda', icon: 'shirt', createdAt: now };
-  for (const c of [catResistencia, catMotos, catAutopecas, catCarros, catConstrucao, catRoupas]) {
-    if (!hasCat(c.name)) data.categories.push(c);
+  let changed = false;
+  if (!data.seeded) {
+    const now = new Date().toISOString();
+    // Guarda extra por nome: mesmo que a flag `seeded` se perca, um
+    // re-seed nunca duplica uma categoria ou fornecedor que já existe.
+    const hasCat = (name: string) =>
+      data.categories.some((c) => c.name.toLowerCase() === name.toLowerCase());
+    const hasSup = (name: string) =>
+      data.suppliers.some((s) => s.name.toLowerCase() === name.toLowerCase());
+    const catResistencia: Category = { id: 'cat-resistencia', name: 'Resistência Elétrica', icon: 'zap', createdAt: now };
+    const catMotos: Category = { id: 'cat-motos', name: 'Loja de motos', icon: 'car', createdAt: now };
+    const catAutopecas: Category = { id: 'cat-autopecas', name: 'Autopeças', icon: 'wrench', createdAt: now };
+    const catCarros: Category = { id: 'cat-carros', name: 'Carros', icon: 'car', createdAt: now };
+    const catConstrucao: Category = { id: 'cat-construcao', name: 'Construção Civil', icon: 'home', createdAt: now };
+    const catRoupas: Category = { id: 'cat-roupas', name: 'Roupas e Moda', icon: 'shirt', createdAt: now };
+    for (const c of [catResistencia, catMotos, catAutopecas, catCarros, catConstrucao, catRoupas]) {
+      if (!hasCat(c.name)) data.categories.push(c);
+    }
+    if (!hasSup('Power Watts Resistências Elétricas')) {
+      data.suppliers.push({
+        id: 'sup-power-watts',
+        name: 'Power Watts Resistências Elétricas',
+        whatsapp: '15988079559',
+        categoryId: catResistencia.id,
+        city: 'Votorantim',
+        state: 'SP',
+        scope: 'brasil',
+        status: 'ativo',
+        accessCode: newAccessCode(),
+        createdAt: now,
+      });
+    }
+    if (!hasSup('Gislaine')) {
+      data.suppliers.push({
+        id: 'sup-gislaine',
+        name: 'Gislaine',
+        whatsapp: '',
+        categoryId: catResistencia.id,
+        city: 'Votorantim',
+        state: 'SP',
+        scope: 'brasil',
+        status: 'ativo',
+        accessCode: newAccessCode(),
+        createdAt: now,
+      });
+    }
+    data.seeded = true;
+    changed = true;
   }
-  if (!hasSup('Power Watts Resistências Elétricas')) {
-    data.suppliers.push({
-      id: 'sup-power-watts',
-      name: 'Power Watts Resistências Elétricas',
-      whatsapp: '15988079559',
-      categoryId: catResistencia.id,
-      city: 'Votorantim',
-      state: 'SP',
-      scope: 'brasil',
-      status: 'ativo',
-      accessCode: newAccessCode(),
-      createdAt: now,
-    });
+  // Reparo (roda mesmo quando o seed já foi feito): se um fornecedor
+  // seed ficou com um categoryId que não existe mais — ex.: as
+  // categorias foram recriadas com outros ids depois do seed — ele
+  // continua ativo mas não vê NENHUM pedido, porque o feed filtra por
+  // categoria. Aponta de volta para a categoria atual de mesmo nome
+  // ("Resistência Elétrica"). Só toca os dois fornecedores seed, e só
+  // quando o categoryId atual está órfão.
+  const resistencia = data.categories.find(
+    (c) => c.name.toLowerCase() === 'resistência elétrica',
+  );
+  if (resistencia) {
+    for (const s of data.suppliers) {
+      const isSeedSupplier =
+        s.name === 'Power Watts Resistências Elétricas' || s.name === 'Gislaine';
+      const dangling =
+        isSeedSupplier && !data.categories.some((c) => c.id === s.categoryId);
+      if (dangling) {
+        s.categoryId = resistencia.id;
+        changed = true;
+      }
+    }
   }
-  if (!hasSup('Gislaine')) {
-    data.suppliers.push({
-      id: 'sup-gislaine',
-      name: 'Gislaine',
-      whatsapp: '',
-      categoryId: catResistencia.id,
-      city: 'Votorantim',
-      state: 'SP',
-      scope: 'brasil',
-      status: 'ativo',
-      accessCode: newAccessCode(),
-      createdAt: now,
-    });
-  }
-  data.seeded = true;
-  return true;
+  return changed;
 }
 
 /**
