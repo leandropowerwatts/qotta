@@ -20,7 +20,6 @@
  * (guardar só a URL no banco) quando o volume de fotos crescer.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { sql } from '@vercel/postgres';
 
 export type Scope = 'brasil' | 'estado' | 'cidade';
 export type SupplierStatus = 'pendente' | 'ativo' | 'recusado';
@@ -348,13 +347,24 @@ CREATE TABLE IF NOT EXISTS qotta_settings (
 
 class PostgresStore implements Store {
   private ready = false;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private async sql(): Promise<any> {
+    // Import dinâmico e preguiçoso: o pacote só é carregado quando o
+    // Postgres vai ser usado de fato, e nunca na carga inicial do
+    // módulo — se ele faltar no bundle, o erro vira JSON 500
+    // (tratado no dispatcher) em vez de derrubar a função inteira.
+    const mod = await import('@vercel/postgres');
+    return mod.sql;
+  }
   private async ensure(): Promise<void> {
     if (this.ready) return;
+    const sql = await this.sql();
     await sql.query(SCHEMA);
     this.ready = true;
   }
   async load(): Promise<StoreData> {
     await this.ensure();
+    const sql = await this.sql();
     const [cat, cli, sup, req, quo, set] = await Promise.all([
       sql`SELECT * FROM qotta_categories ORDER BY created_at ASC`,
       sql`SELECT * FROM qotta_clients ORDER BY created_at ASC`,
@@ -412,6 +422,7 @@ class PostgresStore implements Store {
   }
   async save(data: StoreData): Promise<void> {
     await this.ensure();
+    const sql = await this.sql();
     // Upsert simples: apaga e regrava as tabelas de estado mutável.
     // Volume esperado é baixo (pedidos de orçamento); quando crescer,
     // trocar por updates incrementais por id.

@@ -1,21 +1,5 @@
 import { json, notFound } from './_lib/http';
 import type { ApiRequest, ApiResponse } from './_lib/http';
-import health from './_handlers/health';
-import seed from './_handlers/seed';
-import categories from './_handlers/categories';
-import clientEnter from './_handlers/client-enter';
-import myRequests from './_handlers/my-requests';
-import requests from './_handlers/requests';
-import quotes from './_handlers/quotes';
-import supplierEnter from './_handlers/supplier-enter';
-import supplierFeed from './_handlers/supplier-feed';
-import suppliersRegister from './_handlers/suppliers-register';
-import admin from './_handlers/admin';
-import adminData from './_handlers/admin-data';
-import adminApprove from './_handlers/admin-approve';
-import adminReject from './_handlers/admin-reject';
-import adminRemove from './_handlers/admin-remove';
-import adminResend from './_handlers/admin-resend';
 
 type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void>;
 
@@ -26,6 +10,11 @@ type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void>;
  * roteia internamente para os mesmos handlers de antes, sem mudar
  * nenhum caminho, método ou resposta.
  *
+ * Os handlers são carregados com import() preguiçoso, dentro do
+ * try/catch: se algum módulo falhar ao carregar (ex.: dependência
+ * ausente no bundle), o erro vira JSON 500 com a mensagem — e não
+ * FUNCTION_INVOCATION_FAILED na carga inicial da função.
+ *
  * Rotas atendidas (as mesmas de antes):
  *  /api/health, /api/seed, /api/categories, /api/client-enter,
  *  /api/my-requests, /api/requests, /api/quotes, /api/supplier-enter,
@@ -33,23 +22,23 @@ type Handler = (req: ApiRequest, res: ApiResponse) => Promise<void>;
  *  /api/admin-data, /api/admin/approve, /api/admin/reject,
  *  /api/admin/remove, /api/admin/resend
  */
-const routes: Record<string, Handler> = {
-  health,
-  seed,
-  categories,
-  'client-enter': clientEnter,
-  'my-requests': myRequests,
-  requests,
-  quotes,
-  'supplier-enter': supplierEnter,
-  'supplier-feed': supplierFeed,
-  'suppliers/register': suppliersRegister,
-  admin,
-  'admin-data': adminData,
-  'admin/approve': adminApprove,
-  'admin/reject': adminReject,
-  'admin/remove': adminRemove,
-  'admin/resend': adminResend,
+const loaders: Record<string, () => Promise<{ default: Handler }>> = {
+  health: () => import('./_handlers/health'),
+  seed: () => import('./_handlers/seed'),
+  categories: () => import('./_handlers/categories'),
+  'client-enter': () => import('./_handlers/client-enter'),
+  'my-requests': () => import('./_handlers/my-requests'),
+  requests: () => import('./_handlers/requests'),
+  quotes: () => import('./_handlers/quotes'),
+  'supplier-enter': () => import('./_handlers/supplier-enter'),
+  'supplier-feed': () => import('./_handlers/supplier-feed'),
+  'suppliers/register': () => import('./_handlers/suppliers-register'),
+  admin: () => import('./_handlers/admin'),
+  'admin-data': () => import('./_handlers/admin-data'),
+  'admin/approve': () => import('./_handlers/admin-approve'),
+  'admin/reject': () => import('./_handlers/admin-reject'),
+  'admin/remove': () => import('./_handlers/admin-remove'),
+  'admin/resend': () => import('./_handlers/admin-resend'),
 };
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
@@ -57,8 +46,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     const raw = req.query.path;
     const segments = Array.isArray(raw) ? raw : raw ? [raw] : [];
     const route = segments.join('/');
-    const fn = routes[route];
-    if (!fn) return notFound(res);
+    const load = loaders[route];
+    if (!load) return notFound(res);
+    const fn = (await load()).default;
     return await fn(req, res);
   } catch (err) {
     // Nunca deixe a função explodir sem resposta JSON: o Vercel
