@@ -25,7 +25,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   const category = data.categories.find((c) => c.id === supplier.categoryId);
   const requests = data.requests
-    .filter((r) => r.categoryId === supplier.categoryId)
+    .filter((r) => r.categoryId === supplier.categoryId && !r.dismissedBy?.includes(supplier.id))
     .map((r) => ({
       ...r,
       categoryName: category?.name || '',

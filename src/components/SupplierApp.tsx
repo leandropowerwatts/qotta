@@ -40,6 +40,9 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   const [message, setMessage] = useState('');
   const [photo, setPhoto] = useState<string | undefined>(undefined);
 
+  // Dispensa de pedido (só some da lista deste fornecedor)
+  const [dismissing, setDismissing] = useState<string | null>(null);
+
   // Restaura sessão do fornecedor logado.
   useEffect(() => {
     const saved = getSupplier();
@@ -147,6 +150,22 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
       setError(err instanceof Error ? err.message : 'Não consegui enviar o orçamento.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function dismissRequest(requestId: string) {
+    if (!supplier) return;
+    if (!window.confirm('Dispensar este pedido? Ele some só da sua lista — continua para os outros fornecedores e para o cliente.')) return;
+    setError('');
+    setDismissing(requestId);
+    try {
+      await api.dismissRequest(supplier.id, requestId);
+      setFeed((f) => f.filter((r) => r.id !== requestId));
+      setOk('Pedido dispensado — ele continua para os outros fornecedores.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui dispensar o pedido.');
+    } finally {
+      setDismissing(null);
     }
   }
 
@@ -341,9 +360,14 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
               </div>
             </form>
           ) : (
-            <button className="btn btn--gold" type="button" onClick={() => openQuoteForm(r)}>
-              {r.myQuote ? '✏️ Atualizar meu orçamento' : '💰 Enviar orçamento'}
-            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn btn--gold" type="button" onClick={() => openQuoteForm(r)} style={{ flex: 1 }}>
+                {r.myQuote ? '✏️ Atualizar meu orçamento' : '💰 Enviar orçamento'}
+              </button>
+              <button className="btn btn--ghost btn--sm" type="button" onClick={() => void dismissRequest(r.id)} disabled={dismissing === r.id}>
+                {dismissing === r.id ? 'Dispensando…' : '🗑️ Dispensar'}
+              </button>
+            </div>
           )}
         </div>
       ))}

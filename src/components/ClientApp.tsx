@@ -42,6 +42,9 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
   const [photo, setPhoto] = useState<string | undefined>(undefined);
   const [photoBusy, setPhotoBusy] = useState(false);
 
+  // Exclusão de orçamento recebido (some só da lista do cliente)
+  const [deletingQuote, setDeletingQuote] = useState<string | null>(null);
+
   /** Quantos fornecedores ativos há na categoria (0 = ninguém para responder ainda). */
   const activeSuppliersOf = (id: string) =>
     categories.find((c) => c.id === id)?.activeSuppliers ?? 0;
@@ -72,6 +75,22 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
       /* polling silencioso — tenta de novo em 20s */
     }
   }, [client, onAlert, setBadge]);
+
+  async function deleteQuote(requestId: string, quoteId: string) {
+    if (!client) return;
+    if (!window.confirm('Excluir este orçamento da sua lista?')) return;
+    setDeletingQuote(quoteId);
+    try {
+      await api.deleteQuote(client.phone, quoteId);
+      setRequests((rs) => rs.map((r) => (r.id === requestId
+        ? { ...r, quotes: (r.quotes || []).filter((q) => q.id !== quoteId) }
+        : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui excluir o orçamento.');
+    } finally {
+      setDeletingQuote(null);
+    }
+  }
 
   useEffect(() => {
     if (!client) return;
@@ -378,6 +397,9 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
                   ) : (
                     <p className="small muted">Este fornecedor não informou WhatsApp — aguarde o contato dele.</p>
                   )}
+                  <button className="btn btn--ghost btn--sm" type="button" onClick={() => void deleteQuote(r.id, q.id)} disabled={deletingQuote === q.id}>
+                    {deletingQuote === q.id ? 'Excluindo…' : '🗑️ Excluir orçamento'}
+                  </button>
                 </div>
               ))}
             </div>

@@ -67,6 +67,8 @@ export interface QuoteRequest {
   description: string;
   photo?: string; // base64 data URL — TODO: Vercel Blob
   createdAt: string;
+  /** Ids dos fornecedores que dispensaram este pedido do próprio feed. */
+  dismissedBy?: string[];
 }
 
 export interface Quote {
@@ -78,6 +80,8 @@ export interface Quote {
   /** Cidade/estado do fornecedor na hora do orçamento (mostrado ao cliente). */
   supplierCity?: string;
   supplierState?: string;
+  /** true quando o cliente excluiu o orçamento da própria lista. */
+  hiddenFromClient?: boolean;
   priceCents: number;
   leadTimeDays: number;
   payment: string;

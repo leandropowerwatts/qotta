@@ -24,7 +24,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   );
   const requests = myRequests.map((r) => {
     const quotes = data.quotes
-      .filter((q) => q.requestId === r.id)
+      .filter((q) => q.requestId === r.id && !q.hiddenFromClient)
       .map((q) => {
         const supplier = data.suppliers.find((s) => s.id === q.supplierId);
         return {

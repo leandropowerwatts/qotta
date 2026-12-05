@@ -41,6 +41,8 @@ export interface Quote {
   /** Cidade/estado do fornecedor (mostrados ao cliente junto ao orçamento). */
   supplierCity?: string;
   supplierState?: string;
+  /** true quando o cliente excluiu o orçamento da própria lista. */
+  hiddenFromClient?: boolean;
   priceCents: number;
   leadTimeDays: number;
   payment: string;
@@ -181,6 +183,20 @@ export const api = {
     call<{ ok: boolean }>('/api/quotes', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  /** Fornecedor dispensa um pedido do próprio feed (só some para ele). */
+  dismissRequest: (supplierId: string, requestId: string) =>
+    call<{ ok: boolean }>('/api/dismiss-request', {
+      method: 'POST',
+      body: JSON.stringify({ supplierId, requestId }),
+    }),
+
+  /** Cliente exclui um orçamento recebido da própria lista. */
+  deleteQuote: (phone: string, quoteId: string) =>
+    call<{ ok: boolean }>('/api/delete-quote', {
+      method: 'POST',
+      body: JSON.stringify({ phone, quoteId }),
     }),
 
   adminStatus: () =>
