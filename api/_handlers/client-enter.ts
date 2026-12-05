@@ -23,11 +23,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
   if (!name) return json(res, 200, { ok: true, needsName: true });
   const client = { id: uid(), name, phone, createdAt: new Date().toISOString() };
-  const fresh = await store.load();
-  if (fresh.clients.some((c) => c.phone === phone)) {
-    return json(res, 200, { ok: true, client: fresh.clients.find((c) => c.phone === phone)!, isNew: false });
-  }
-  fresh.clients.push(client);
-  await store.save(fresh);
-  return json(res, 200, { ok: true, client, isNew: true });
+  // Criação atômica (SELECT + INSERT sob lock): dois cadastros
+  // simultâneos do mesmo telefone criam uma única linha — e o
+  // telefone de um fornecedor NÃO impede o cadastro como cliente.
+  const { client: saved, created } = await store.createClientIfMissing(client);
+  return json(res, 200, { ok: true, client: saved, isNew: created });
 }

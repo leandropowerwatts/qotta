@@ -44,12 +44,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     accessCode: newAccessCode(),
     createdAt: new Date().toISOString(),
   };
-  const fresh = await store.load();
-  fresh.suppliers.push(supplier);
-  await store.save(fresh);
+  // Criação atômica: dois cadastros simultâneos do mesmo WhatsApp
+  // criam um único fornecedor. Um telefone que já é cliente NÃO
+  // impede o cadastro como fornecedor (a checagem é só entre
+  // fornecedores). Se já existir, NÃO devolve o código de acesso
+  // alheio — só a mensagem de duplicado.
+  const { supplier: saved, created } = await store.createSupplierIfMissing(supplier);
+  if (!created) return badRequest(res, 'Este WhatsApp já está cadastrado.');
   return json(res, 200, {
     ok: true,
-    supplier: { id: supplier.id, name: supplier.name, status: supplier.status },
-    accessCode: supplier.accessCode,
+    supplier: { id: saved.id, name: saved.name, status: saved.status },
+    accessCode: saved.accessCode,
   });
 }

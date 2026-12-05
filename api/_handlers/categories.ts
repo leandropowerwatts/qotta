@@ -70,8 +70,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (data.requests.some((r) => r.categoryId === id)) {
       return badRequest(res, 'Não dá para excluir: há pedidos nesta categoria.');
     }
-    data.categories = data.categories.filter((c) => c.id !== id);
-    await store.save(data);
+    // Remoção explícita por id: save() nunca apaga linhas.
+    await store.deleteCategory(id);
     return json(res, 200, { ok: true });
   }
 

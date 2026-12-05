@@ -62,12 +62,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   } catch (err) {
     // Nunca deixe a função explodir sem resposta JSON: o Vercel
     // devolveria FUNCTION_INVOCATION_FAILED (tela em branco no app)
-    // sem nenhuma pista do motivo. Devolve JSON 500 com a mensagem
-    // sanitizada (sem credenciais, caso o erro venha do banco).
+    // sem nenhuma pista do motivo. O detalhe fica no log do servidor;
+    // o usuário vê só uma mensagem genérica — texto cru de erro de
+    // banco (ex.: "duplicate key ...") nunca pode vazar para a tela.
     // eslint-disable-next-line no-console
     console.error('Qotta API error:', err);
-    const msg = err instanceof Error ? err.message : 'Erro interno';
-    const safe = msg.replace(/:\/\/[^/\s]*@/g, '://***@').slice(0, 300);
-    return json(res, 500, { ok: false, error: `Erro interno: ${safe}` });
+    return json(res, 500, { ok: false, error: 'Não foi possível concluir agora. Tente novamente.' });
   }
 }

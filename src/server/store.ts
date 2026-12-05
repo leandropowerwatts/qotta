@@ -104,9 +104,39 @@ export interface StoreData {
 
 export interface Store {
   load(): Promise<StoreData>;
+  /**
+   * Grava o estado. Implementação Postgres: upsert por id
+   * (INSERT ... ON CONFLICT DO UPDATE), NUNCA apaga a tabela inteira.
+   * O padrão antigo (DELETE FROM + INSERT de tudo) corria em paralelo
+   * entre invocações serverless e explodia com "duplicate key" na PK:
+   * o DELETE de uma transação não enxerga os INSERTs ainda não
+   * commitados da outra, e o INSERT do mesmo id depois do COMMIT
+   * alheio viola a PK. Remoções de linhas são explícitas
+   * (deleteCategory/deleteSupplier), nunca efeito colateral de save().
+   * As escritas rodam serializadas por advisory lock no Postgres.
+   */
   save(data: StoreData): Promise<void>;
   /** Roda o seed inicial uma única vez. Idempotente. */
   seed(): Promise<{ created: boolean }>;
+  /** Remove uma categoria por id (e só ela). */
+  deleteCategory(id: string): Promise<void>;
+  /** Remove um fornecedor por id (e os orçamentos dele). */
+  deleteSupplier(id: string): Promise<void>;
+  /**
+   * Cria o cliente se o telefone ainda não existir; se existir,
+   * devolve o cliente existente (created: false). Atômico no Postgres
+   * (SELECT + INSERT sob advisory lock), então dois cadastros
+   * simultâneos do mesmo telefone criam uma única linha.
+   * O telefone NÃO é único entre papéis: o mesmo número pode ser
+   * cliente e fornecedor ao mesmo tempo (tabelas separadas).
+   */
+  createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }>;
+  /**
+   * Cria o fornecedor se o WhatsApp ainda não existir ENTRE
+   * fornecedores; se existir, devolve o existente (created: false).
+   * Um telefone que já é cliente NÃO impede o cadastro de fornecedor.
+   */
+  createSupplierIfMissing(supplier: Supplier): Promise<{ supplier: Supplier; created: boolean }>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -188,20 +218,33 @@ export function emptyData(): StoreData {
  * (zap), "Loja de motos" (car), "Autopeças" (wrench), "Carros" (car),
  * "Construção Civil" (home) e "Roupas e Moda" (shirt).
  * Fornecedores ativos com escopo Brasil: Power Watts e Gislaine.
+ *
+ * IDs FIXOS: se dois seeds rodarem em paralelo (o app chama /api/seed
+ * a cada abertura), os dois geram as MESMAS linhas e o upsert converge
+ * para 6 categorias e 2 fornecedores — com ids aleatórios, cada seed
+ * criaria um conjunto diferente e o banco terminaria com 12 categorias.
  */
 export function seedInto(data: StoreData): boolean {
   if (data.seeded) return false;
   const now = new Date().toISOString();
-  const catResistencia: Category = { id: uid(), name: 'Resistência Elétrica', icon: 'zap', createdAt: now };
-  const catMotos: Category = { id: uid(), name: 'Loja de motos', icon: 'car', createdAt: now };
-  const catAutopecas: Category = { id: uid(), name: 'Autopeças', icon: 'wrench', createdAt: now };
-  const catCarros: Category = { id: uid(), name: 'Carros', icon: 'car', createdAt: now };
-  const catConstrucao: Category = { id: uid(), name: 'Construção Civil', icon: 'home', createdAt: now };
-  const catRoupas: Category = { id: uid(), name: 'Roupas e Moda', icon: 'shirt', createdAt: now };
-  data.categories.push(catResistencia, catMotos, catAutopecas, catCarros, catConstrucao, catRoupas);
-  data.suppliers.push(
-    {
-      id: uid(),
+  // Guarda extra por nome: mesmo que a flag `seeded` se perca, um
+  // re-seed nunca duplica uma categoria ou fornecedor que já existe.
+  const hasCat = (name: string) =>
+    data.categories.some((c) => c.name.toLowerCase() === name.toLowerCase());
+  const hasSup = (name: string) =>
+    data.suppliers.some((s) => s.name.toLowerCase() === name.toLowerCase());
+  const catResistencia: Category = { id: 'cat-resistencia', name: 'Resistência Elétrica', icon: 'zap', createdAt: now };
+  const catMotos: Category = { id: 'cat-motos', name: 'Loja de motos', icon: 'car', createdAt: now };
+  const catAutopecas: Category = { id: 'cat-autopecas', name: 'Autopeças', icon: 'wrench', createdAt: now };
+  const catCarros: Category = { id: 'cat-carros', name: 'Carros', icon: 'car', createdAt: now };
+  const catConstrucao: Category = { id: 'cat-construcao', name: 'Construção Civil', icon: 'home', createdAt: now };
+  const catRoupas: Category = { id: 'cat-roupas', name: 'Roupas e Moda', icon: 'shirt', createdAt: now };
+  for (const c of [catResistencia, catMotos, catAutopecas, catCarros, catConstrucao, catRoupas]) {
+    if (!hasCat(c.name)) data.categories.push(c);
+  }
+  if (!hasSup('Power Watts Resistências Elétricas')) {
+    data.suppliers.push({
+      id: 'sup-power-watts',
       name: 'Power Watts Resistências Elétricas',
       whatsapp: '15988079559',
       categoryId: catResistencia.id,
@@ -211,9 +254,11 @@ export function seedInto(data: StoreData): boolean {
       status: 'ativo',
       accessCode: newAccessCode(),
       createdAt: now,
-    },
-    {
-      id: uid(),
+    });
+  }
+  if (!hasSup('Gislaine')) {
+    data.suppliers.push({
+      id: 'sup-gislaine',
       name: 'Gislaine',
       whatsapp: '',
       categoryId: catResistencia.id,
@@ -223,8 +268,8 @@ export function seedInto(data: StoreData): boolean {
       status: 'ativo',
       accessCode: newAccessCode(),
       createdAt: now,
-    },
-  );
+    });
+  }
   data.seeded = true;
   return true;
 }
@@ -274,6 +319,25 @@ class MemoryStore implements Store {
     if (created) await this.save(this.data);
     return { created };
   }
+  async deleteCategory(id: string): Promise<void> {
+    this.data.categories = this.data.categories.filter((c) => c.id !== id);
+  }
+  async deleteSupplier(id: string): Promise<void> {
+    this.data.suppliers = this.data.suppliers.filter((s) => s.id !== id);
+    this.data.quotes = this.data.quotes.filter((q) => q.supplierId !== id);
+  }
+  async createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }> {
+    const existing = this.data.clients.find((c) => c.phone === client.phone);
+    if (existing) return { client: existing, created: false };
+    this.data.clients.push(client);
+    return { client, created: true };
+  }
+  async createSupplierIfMissing(supplier: Supplier): Promise<{ supplier: Supplier; created: boolean }> {
+    const existing = this.data.suppliers.find((s) => onlyDigits(s.whatsapp) === onlyDigits(supplier.whatsapp) && supplier.whatsapp);
+    if (existing) return { supplier: existing, created: false };
+    this.data.suppliers.push(supplier);
+    return { supplier, created: true };
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -282,6 +346,18 @@ class MemoryStore implements Store {
 
 class FileStore implements Store {
   constructor(private file: string) {}
+  /** Fila que serializa as escritas: sem ela, dois save() em paralelo
+   *  (ex.: seed + cadastro) interleavam load/write e o último a
+   *  escrever apagava as linhas do outro — o mesmo bug do Postgres. */
+  private mutex: Promise<void> = Promise.resolve();
+  private async locked<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.mutex.then(fn);
+    this.mutex = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
   async load(): Promise<StoreData> {
     try {
       const { readFile } = await import('node:fs/promises');
@@ -296,15 +372,77 @@ class FileStore implements Store {
       return emptyData();
     }
   }
-  async save(data: StoreData): Promise<void> {
+  private async writeRaw(data: StoreData): Promise<void> {
     const { writeFile } = await import('node:fs/promises');
     await writeFile(this.file, JSON.stringify(data), 'utf8');
+  }
+  /** Mescla por id (o novo vence no conflito): um snapshot
+   *  desatualizado nunca apaga linhas criadas depois do load —
+   *  mesma semântica do upsert do PostgresStore. */
+  private merge(current: StoreData, next: StoreData): StoreData {
+    const mergeRows = <T extends { id: string }>(cur: T[], nxt: T[]): T[] => {
+      const map = new Map(cur.map((r) => [r.id, r]));
+      for (const r of nxt) map.set(r.id, r);
+      return [...map.values()];
+    };
+    return {
+      seeded: next.seeded || current.seeded,
+      categories: mergeRows(current.categories, next.categories),
+      clients: mergeRows(current.clients, next.clients),
+      suppliers: mergeRows(current.suppliers, next.suppliers),
+      requests: mergeRows(current.requests, next.requests),
+      quotes: mergeRows(current.quotes, next.quotes),
+      settings: next.settings,
+    };
+  }
+  async save(data: StoreData): Promise<void> {
+    return this.locked(async () => {
+      const current = await this.load();
+      await this.writeRaw(this.merge(current, data));
+    });
   }
   async seed(): Promise<{ created: boolean }> {
     const data = await this.load();
     const created = seedInto(data);
     if (created) await this.save(data);
     return { created };
+  }
+  async deleteCategory(id: string): Promise<void> {
+    return this.locked(async () => {
+      const data = await this.load();
+      data.categories = data.categories.filter((c) => c.id !== id);
+      // Escrita direta: aqui a remoção é intencional, não pode ser
+      // "mesclada de volta" pelo merge do save().
+      await this.writeRaw(data);
+    });
+  }
+  async deleteSupplier(id: string): Promise<void> {
+    return this.locked(async () => {
+      const data = await this.load();
+      data.suppliers = data.suppliers.filter((s) => s.id !== id);
+      data.quotes = data.quotes.filter((q) => q.supplierId !== id);
+      await this.writeRaw(data);
+    });
+  }
+  async createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }> {
+    return this.locked(async () => {
+      const data = await this.load();
+      const existing = data.clients.find((c) => c.phone === client.phone);
+      if (existing) return { client: existing, created: false };
+      data.clients.push(client);
+      await this.writeRaw(data);
+      return { client, created: true };
+    });
+  }
+  async createSupplierIfMissing(supplier: Supplier): Promise<{ supplier: Supplier; created: boolean }> {
+    return this.locked(async () => {
+      const data = await this.load();
+      const existing = data.suppliers.find((s) => onlyDigits(s.whatsapp) === onlyDigits(supplier.whatsapp) && supplier.whatsapp);
+      if (existing) return { supplier: existing, created: false };
+      data.suppliers.push(supplier);
+      await this.writeRaw(data);
+      return { supplier, created: true };
+    });
   }
 }
 
@@ -361,6 +499,47 @@ class PostgresStore implements Store {
     const sql = await this.sql();
     await sql.query(SCHEMA);
     this.ready = true;
+  }
+  /**
+   * Roda `fn` dentro de UMA transação, num cliente dedicado do pool,
+   * com advisory lock exclusivo. Sem isso, duas invocações serverless
+   * em paralelo (ex.: seed da abertura do app + cadastro de cliente)
+   * interleavam DELETE+INSERT e explodiam com "duplicate key" na PK.
+   * O lock serializa todas as escritas; o upsert garante que, mesmo
+   * que o lock falhe por algum motivo, um INSERT repetido do mesmo id
+   * nunca vira erro.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private async withTx<T>(fn: (client: any) => Promise<T>): Promise<T> {
+    const mod = await import('@vercel/postgres');
+    const client = await mod.db.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(20261205)');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+  private mapClient(c: Record<string, unknown>): Client {
+    return {
+      id: c.id as string, name: c.name as string, phone: c.phone as string,
+      createdAt: new Date(c.created_at as string).toISOString(),
+    };
+  }
+  private mapSupplier(s: Record<string, unknown>): Supplier {
+    return {
+      id: s.id as string, name: s.name as string, whatsapp: s.whatsapp as string,
+      categoryId: s.category_id as string, city: (s.city as string) || '',
+      state: (s.state as string) || '', scope: s.scope as Scope,
+      status: s.status as SupplierStatus, accessCode: s.access_code as string,
+      createdAt: new Date(s.created_at as string).toISOString(),
+    };
   }
   async load(): Promise<StoreData> {
     await this.ensure();
@@ -424,51 +603,84 @@ class PostgresStore implements Store {
   }
   async save(data: StoreData): Promise<void> {
     await this.ensure();
-    const sql = await this.sql();
-    // Upsert simples: apaga e regrava as tabelas de estado mutável.
-    // Volume esperado é baixo (pedidos de orçamento); quando crescer,
-    // trocar por updates incrementais por id.
-    await sql.query('BEGIN');
-    try {
-      await sql.query('DELETE FROM qotta_categories');
+    // Upsert por id, NUNCA DELETE+INSERT da tabela inteira (ver
+    // comentário na interface Store). Serializado pelo advisory lock.
+    await this.withTx(async (client) => {
       for (const c of data.categories) {
-        await sql`INSERT INTO qotta_categories (id,name,icon,created_at)
-          VALUES (${c.id},${c.name},${c.icon},${c.createdAt})`;
+        await client.sql`INSERT INTO qotta_categories (id,name,icon,created_at)
+          VALUES (${c.id},${c.name},${c.icon},${c.createdAt})
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, icon = EXCLUDED.icon`;
       }
-      await sql.query('DELETE FROM qotta_clients');
       for (const c of data.clients) {
-        await sql`INSERT INTO qotta_clients (id,name,phone,created_at)
-          VALUES (${c.id},${c.name},${c.phone},${c.createdAt})`;
+        await client.sql`INSERT INTO qotta_clients (id,name,phone,created_at)
+          VALUES (${c.id},${c.name},${c.phone},${c.createdAt})
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone`;
       }
-      await sql.query('DELETE FROM qotta_suppliers');
       for (const s of data.suppliers) {
-        await sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,access_code,created_at)
-          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${s.accessCode},${s.createdAt})`;
+        await client.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,access_code,created_at)
+          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${s.accessCode},${s.createdAt})
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, whatsapp = EXCLUDED.whatsapp,
+            category_id = EXCLUDED.category_id, city = EXCLUDED.city, state = EXCLUDED.state,
+            scope = EXCLUDED.scope, status = EXCLUDED.status, access_code = EXCLUDED.access_code`;
       }
-      await sql.query('DELETE FROM qotta_requests');
       for (const r of data.requests) {
-        await sql`INSERT INTO qotta_requests (id,client_id,client_name,client_whatsapp,category_id,scope,state,city,description,photo,created_at)
-          VALUES (${r.id},${r.clientId},${r.clientName},${r.clientWhatsapp},${r.categoryId},${r.scope},${r.state ?? null},${r.city ?? null},${r.description},${r.photo ?? null},${r.createdAt})`;
+        await client.sql`INSERT INTO qotta_requests (id,client_id,client_name,client_whatsapp,category_id,scope,state,city,description,photo,created_at)
+          VALUES (${r.id},${r.clientId},${r.clientName},${r.clientWhatsapp},${r.categoryId},${r.scope},${r.state ?? null},${r.city ?? null},${r.description},${r.photo ?? null},${r.createdAt})
+          ON CONFLICT (id) DO UPDATE SET client_name = EXCLUDED.client_name,
+            client_whatsapp = EXCLUDED.client_whatsapp, category_id = EXCLUDED.category_id,
+            scope = EXCLUDED.scope, state = EXCLUDED.state, city = EXCLUDED.city,
+            description = EXCLUDED.description, photo = EXCLUDED.photo`;
       }
-      await sql.query('DELETE FROM qotta_quotes');
       for (const q of data.quotes) {
-        await sql`INSERT INTO qotta_quotes (id,request_id,supplier_id,supplier_name,supplier_whatsapp,price_cents,lead_time_days,payment,message,photo,created_at)
-          VALUES (${q.id},${q.requestId},${q.supplierId},${q.supplierName},${q.supplierWhatsapp},${q.priceCents},${q.leadTimeDays},${q.payment},${q.message ?? null},${q.photo ?? null},${q.createdAt})`;
+        await client.sql`INSERT INTO qotta_quotes (id,request_id,supplier_id,supplier_name,supplier_whatsapp,price_cents,lead_time_days,payment,message,photo,created_at)
+          VALUES (${q.id},${q.requestId},${q.supplierId},${q.supplierName},${q.supplierWhatsapp},${q.priceCents},${q.leadTimeDays},${q.payment},${q.message ?? null},${q.photo ?? null},${q.createdAt})
+          ON CONFLICT (id) DO UPDATE SET supplier_name = EXCLUDED.supplier_name,
+            supplier_whatsapp = EXCLUDED.supplier_whatsapp, price_cents = EXCLUDED.price_cents,
+            lead_time_days = EXCLUDED.lead_time_days, payment = EXCLUDED.payment,
+            message = EXCLUDED.message, photo = EXCLUDED.photo`;
       }
       const adminValue = data.settings.adminCodeHash
         ? { hash: data.settings.adminCodeHash, salt: data.settings.adminCodeSalt }
         : null;
-      await sql`INSERT INTO qotta_settings (key,value) VALUES ('admin', ${JSON.stringify(adminValue)}::jsonb)
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('admin', ${JSON.stringify(adminValue)}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
-      await sql`INSERT INTO qotta_settings (key,value) VALUES ('throttle', ${JSON.stringify(data.settings.failedAttempts)}::jsonb)
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('throttle', ${JSON.stringify(data.settings.failedAttempts)}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
-      await sql`INSERT INTO qotta_settings (key,value) VALUES ('seeded', ${JSON.stringify({ done: data.seeded })}::jsonb)
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('seeded', ${JSON.stringify({ done: data.seeded })}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
-      await sql.query('COMMIT');
-    } catch (e) {
-      await sql.query('ROLLBACK');
-      throw e;
-    }
+    });
+  }
+  async deleteCategory(id: string): Promise<void> {
+    await this.ensure();
+    const sql = await this.sql();
+    await sql`DELETE FROM qotta_categories WHERE id = ${id}`;
+  }
+  async deleteSupplier(id: string): Promise<void> {
+    await this.ensure();
+    await this.withTx(async (client) => {
+      await client.sql`DELETE FROM qotta_quotes WHERE supplier_id = ${id}`;
+      await client.sql`DELETE FROM qotta_suppliers WHERE id = ${id}`;
+    });
+  }
+  async createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }> {
+    await this.ensure();
+    return this.withTx(async (tx) => {
+      const found = await tx.sql`SELECT * FROM qotta_clients WHERE phone = ${client.phone} LIMIT 1`;
+      if (found.rows.length > 0) return { client: this.mapClient(found.rows[0]), created: false };
+      await tx.sql`INSERT INTO qotta_clients (id,name,phone,created_at)
+        VALUES (${client.id},${client.name},${client.phone},${client.createdAt})`;
+      return { client, created: true };
+    });
+  }
+  async createSupplierIfMissing(supplier: Supplier): Promise<{ supplier: Supplier; created: boolean }> {
+    await this.ensure();
+    return this.withTx(async (tx) => {
+      const found = await tx.sql`SELECT * FROM qotta_suppliers WHERE whatsapp = ${supplier.whatsapp} LIMIT 1`;
+      if (found.rows.length > 0) return { supplier: this.mapSupplier(found.rows[0]), created: false };
+      await tx.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,access_code,created_at)
+        VALUES (${supplier.id},${supplier.name},${supplier.whatsapp},${supplier.categoryId},${supplier.city},${supplier.state},${supplier.scope},${supplier.status},${supplier.accessCode},${supplier.createdAt})`;
+      return { supplier, created: true };
+    });
   }
   async seed(): Promise<{ created: boolean }> {
     const data = await this.load();

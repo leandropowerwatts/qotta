@@ -21,8 +21,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (!data.suppliers.some((s) => s.id === supplierId)) {
     return json(res, 404, { ok: false, error: 'Fornecedor não encontrado.' });
   }
-  data.suppliers = data.suppliers.filter((s) => s.id !== supplierId);
-  data.quotes = data.quotes.filter((q) => q.supplierId !== supplierId);
-  await store.save(data);
+  // Remoção explícita por id (fornecedor + orçamentos dele):
+  // save() nunca apaga linhas.
+  await store.deleteSupplier(supplierId);
   return json(res, 200, { ok: true });
 }
