@@ -10,6 +10,7 @@ import type { AdminSettings, Supplier } from '../../src/server/store.js';
  *  sem depender do pacote @vercel/node. */
 export interface ApiRequest {
   method?: string;
+  url?: string;
   query: Record<string, string | string[] | undefined>;
   body?: unknown;
   [Symbol.asyncIterator]?: () => AsyncIterator<Buffer>;

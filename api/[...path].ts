@@ -43,9 +43,18 @@ const loaders: Record<string, () => Promise<{ default: Handler }>> = {
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
-    const raw = req.query.path;
-    const segments = Array.isArray(raw) ? raw : raw ? [raw] : [];
-    const route = segments.join('/');
+    // A Vercel nem sempre preenche req.query.path no catch-all; a
+    // fonte confiável da rota é req.url (ex.: "/api/health?x=1").
+    let route = '';
+    const raw = req.query?.path;
+    if (raw) {
+      const segments = Array.isArray(raw) ? raw : [raw];
+      if (segments.length > 0) route = segments.join('/');
+    }
+    if (!route) {
+      const pathname = (req.url || '').split('?')[0];
+      route = pathname.replace(/^\/api\/?/, '');
+    }
     const load = loaders[route];
     if (!load) return notFound(res);
     const fn = (await load()).default;
