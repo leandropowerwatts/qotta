@@ -390,16 +390,18 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
                       ? <span className="badge badge--amber">🌎 Fora da sua região</span>
                       : <span className="badge badge--green">✅ Dentro do seu escopo</span>}
                   </div>
-                  {q.supplierWhatsapp ? (
-                    <a className="btn btn--sm" href={waLink(q.supplierWhatsapp, `Olá! Vi seu orçamento de ${brl(q.priceCents)} no Qotta e quero fechar. Meu pedido: ${r.description}`)} target="_blank" rel="noreferrer">
-                      💬 Chamar no WhatsApp
-                    </a>
-                  ) : (
-                    <p className="small muted">Este fornecedor não informou WhatsApp — aguarde o contato dele.</p>
-                  )}
-                  <button className="btn btn--ghost btn--sm" type="button" onClick={() => void deleteQuote(r.id, q.id)} disabled={deletingQuote === q.id}>
-                    {deletingQuote === q.id ? 'Excluindo…' : '🗑️ Excluir orçamento'}
-                  </button>
+                  <div className="quote-actions">
+                    {q.supplierWhatsapp ? (
+                      <a className="btn btn--sm" href={waLink(q.supplierWhatsapp, `Olá! Vi seu orçamento de ${brl(q.priceCents)} no Qotta e quero fechar. Meu pedido: ${r.description}`)} target="_blank" rel="noreferrer">
+                        💬 Chamar no WhatsApp
+                      </a>
+                    ) : (
+                      <p className="small muted">Este fornecedor não informou WhatsApp — aguarde o contato dele.</p>
+                    )}
+                    <button className="btn btn--ghost btn--sm" type="button" onClick={() => void deleteQuote(r.id, q.id)} disabled={deletingQuote === q.id}>
+                      {deletingQuote === q.id ? 'Excluindo…' : '🗑️ Excluir orçamento'}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
