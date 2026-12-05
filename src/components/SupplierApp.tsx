@@ -43,14 +43,26 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   // Dispensa de pedido (só some da lista deste fornecedor)
   const [dismissing, setDismissing] = useState<string | null>(null);
 
+  // Sessão sendo validada no servidor (só começa true quando há
+  // uma sessão salva no aparelho). Enquanto restaura, mostra
+  // "carregando" em vez da tela de login — antes a tela de login
+  // aparecia por alguns segundos mesmo com a sessão ainda válida.
+  const [restoring, setRestoring] = useState(() => !!getSupplier());
+
   // Restaura sessão do fornecedor logado.
   useEffect(() => {
     const saved = getSupplier();
-    if (saved) {
-      void api.supplierEnter(saved.accessCode).then((res) => {
-        setSupplierState(res.supplier);
-      }).catch(() => clearSupplier());
+    if (!saved) {
+      setRestoring(false);
+      return;
     }
+    const timeout = window.setTimeout(() => setRestoring(false), 8000);
+    void api.supplierEnter(saved.accessCode).then((res) => {
+      setSupplierState(res.supplier);
+    }).catch(() => clearSupplier()).finally(() => {
+      window.clearTimeout(timeout);
+      setRestoring(false);
+    });
   }, []);
 
   const loadFeed = useCallback(async (id: string) => {
@@ -174,6 +186,15 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
     setSupplierState(null);
     setFeed([]);
     setBadge(0);
+  }
+
+  /* ---------------- Restaurando a sessão ---------------- */
+  if (restoring && !supplier) {
+    return (
+      <div className="page">
+        <div className="card"><p className="muted">Carregando sua área de fornecedor…</p></div>
+      </div>
+    );
   }
 
   /* ---------------- Sem login ---------------- */

@@ -14,6 +14,11 @@ export default function AdminApp() {
   const [isSet, setIsSet] = useState<boolean | null>(null);
   const [code, setCode] = useState(getAdminCode() || '');
   const [logged, setLogged] = useState(false);
+  // Sessão sendo validada (só começa true quando há um código salvo
+  // no aparelho). Enquanto restaura, mostra "carregando" em vez da
+  // tela de login — antes a tela de login aparecia por alguns
+  // segundos mesmo com a sessão ainda válida.
+  const [restoring, setRestoring] = useState(() => !!getAdminCode());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
@@ -41,12 +46,19 @@ export default function AdminApp() {
   useEffect(() => {
     const saved = getAdminCode();
     if (saved && isSet) {
+      const timeout = window.setTimeout(() => setRestoring(false), 8000);
       void api.adminVerify(saved).then((r) => {
         if (r.ok) {
           setLogged(true);
           void loadData(saved).catch(() => {});
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => {
+        window.clearTimeout(timeout);
+        setRestoring(false);
+      });
+    } else if (isSet !== null) {
+      // Sem código salvo (ou sem código definido): nada para restaurar.
+      setRestoring(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSet]);
@@ -185,7 +197,7 @@ export default function AdminApp() {
     setCode('');
   }
 
-  if (isSet === null) {
+  if (isSet === null || (restoring && !logged)) {
     return <div className="page"><div className="card"><p className="muted">Carregando painel do administrador…</p></div></div>;
   }
 
