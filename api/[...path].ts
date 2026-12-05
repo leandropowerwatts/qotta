@@ -1,4 +1,4 @@
-import { notFound } from './_lib/http';
+import { json, notFound } from './_lib/http';
 import type { ApiRequest, ApiResponse } from './_lib/http';
 import health from './_handlers/health';
 import seed from './_handlers/seed';
@@ -53,10 +53,22 @@ const routes: Record<string, Handler> = {
 };
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const raw = req.query.path;
-  const segments = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const route = segments.join('/');
-  const fn = routes[route];
-  if (!fn) return notFound(res);
-  return fn(req, res);
+  try {
+    const raw = req.query.path;
+    const segments = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    const route = segments.join('/');
+    const fn = routes[route];
+    if (!fn) return notFound(res);
+    return await fn(req, res);
+  } catch (err) {
+    // Nunca deixe a função explodir sem resposta JSON: o Vercel
+    // devolveria FUNCTION_INVOCATION_FAILED (tela em branco no app)
+    // sem nenhuma pista do motivo. Devolve JSON 500 com a mensagem
+    // sanitizada (sem credenciais, caso o erro venha do banco).
+    // eslint-disable-next-line no-console
+    console.error('Qotta API error:', err);
+    const msg = err instanceof Error ? err.message : 'Erro interno';
+    const safe = msg.replace(/:\/\/[^/\s]*@/g, '://***@').slice(0, 300);
+    return json(res, 500, { ok: false, error: `Erro interno: ${safe}` });
+  }
 }
