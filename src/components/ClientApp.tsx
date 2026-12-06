@@ -267,16 +267,28 @@ export default function ClientApp({ categories, onAlert, setBadge }: Props) {
           <h2>Pedir orçamento</h2>
           <p className="muted">Mande a foto e conte o que você precisa. Vários fornecedores respondem e você escolhe o melhor.</p>
 
-          <label className="photo-btn">
-            {photoBusy ? 'Carregando foto…' : photo ? '📷 Trocar a foto' : '📷 Tirar foto / escolher da galeria'}
-            <small>A foto ajuda muito o fornecedor a acertar o preço.</small>
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={(e) => void onPhoto(e.target.files?.[0])}
-            />
-          </label>
+          <div className="photo-row">
+            <label className="photo-btn">
+              📷 Tirar foto
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => { void onPhoto(e.target.files?.[0]); e.target.value = ''; }}
+              />
+            </label>
+            <label className="photo-btn">
+              🖼️ Escolher da galeria
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => { void onPhoto(e.target.files?.[0]); e.target.value = ''; }}
+              />
+            </label>
+          </div>
+          <p className="muted small" style={{ marginTop: 6 }}>
+            {photoBusy ? 'Carregando foto…' : photo ? 'Foto pronta — toque num botão para trocar.' : 'A foto ajuda muito o fornecedor a acertar o preço. Sem a peça na hora? Baixe uma foto da internet e escolha da galeria.'}
+          </p>
           {photo && <img className="photo-preview" src={photo} alt="Foto do pedido" />}
 
           <div className="field" style={{ marginTop: 14 }}>

@@ -127,6 +127,9 @@ a { color: var(--green2); }
   border-radius: 14px; color: var(--green); font-weight: 700; cursor: pointer; background: #f0fdf4;
   font-size: 17px;
 }
+/* Dois botões de foto lado a lado: tirar foto (câmera) ou escolher da galeria. */
+.photo-row { display: flex; gap: 10px; }
+.photo-row .photo-btn { flex: 1; padding: 16px 8px; font-size: 15px; }
 .photo-btn input { display: none; }
 .photo-btn small { display: block; font-weight: 400; color: var(--muted); margin-top: 4px; font-size: 13px; }
 
