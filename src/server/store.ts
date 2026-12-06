@@ -77,12 +77,23 @@ export interface Supplier {
   receiptPhoto?: string;
   /** Status do pagamento do plano escolhido no cadastro. */
   paymentStatus?: PaymentStatus;
+  /** Controle mensal (só planos pagos): data ISO até quando o
+   *  pagamento vale. Começa na aprovação (aprovação + período
+   *  configurado, padrão 1 mês) e o admin renova confirmando o
+   *  pagamento (hoje + período). Quando vence, o Admin mostra o
+   *  fornecedor como "Atrasado" — sem downgrade automático: o admin
+   *  muda o plano para Gratuito se quiser. Ausente em planos pagos
+   *  antigos = sem validade registrada (tratado como atrasado). */
+  paidUntil?: string;
+  /** Data ISO da última confirmação manual de pagamento no Admin. */
+  lastPaymentConfirmedAt?: string;
   createdAt: string;
 }
 
 /** Configurações dos planos, definidas pelo administrador
  *  (valores, chave Pix e WhatsApp para envio do comprovante).
- *  O plano Gratuito não tem valor. */
+ *  O plano Gratuito não tem valor. O período de cobrança é em meses
+ *  (1 = mensal, padrão); pode ser diferente por plano. */
 export interface PlanSettings {
   /** Valores em centavos (0 = ainda não definido). */
   basicPriceCents: number;
@@ -91,6 +102,9 @@ export interface PlanSettings {
   pixKey: string;
   /** WhatsApp do administrador (só dígitos) para envio do comprovante. */
   adminWhatsapp: string;
+  /** Período de cobrança em meses (1–12; padrão 1 = mensal). */
+  basicPeriodMonths: number;
+  completePeriodMonths: number;
 }
 
 export interface QuoteRequest {
@@ -394,6 +408,60 @@ export function supplierCanContactWhatsApp(s: Supplier): boolean {
   return supplierPlan(s) !== 'free';
 }
 
+/** ISO de "hoje + N meses" (meses do calendário, com trava no fim do
+ *  mês: 31/01 + 1 mês = 28/02, não 03/03). */
+export function addMonthsISO(from: Date, months: number): string {
+  const d = new Date(from);
+  const day = d.getDate();
+  d.setMonth(d.getMonth() + months);
+  if (d.getDate() < day) d.setDate(0); // estourou o mês → último dia dele
+  return d.toISOString();
+}
+
+/** Período de cobrança em meses (1–12) de um plano pago, das
+ *  configurações do admin; padrão 1 mês (mensal). */
+export function clampPeriodMonths(n: unknown): number {
+  const v = Math.round(Number(n) || 0);
+  if (!Number.isFinite(v) || v < 1) return 1;
+  return Math.min(12, v);
+}
+export function periodMonthsForPlan(plan: SupplierPlan, settings?: PlanSettings): number {
+  if (plan === 'basic') return clampPeriodMonths(settings?.basicPeriodMonths ?? 1);
+  if (plan === 'complete') return clampPeriodMonths(settings?.completePeriodMonths ?? 1);
+  return 1;
+}
+
+/** Validade de um período de plano pago a partir de `from`
+ *  (paidUntil = hoje + período configurado). */
+export function paidUntilForPlan(
+  plan: SupplierPlan,
+  settings: PlanSettings | undefined,
+  from: Date = new Date(),
+): string {
+  return addMonthsISO(from, periodMonthsForPlan(plan, settings));
+}
+
+/** Status do pagamento mensal de um fornecedor (o Admin usa para o
+ *  selo verde/vermelho):
+ *  - 'free': plano gratuito — não há controle de pagamento.
+ *  - 'ok': plano pago e dentro do prazo (devolve a validade).
+ *  - 'overdue': plano pago e vencido — devolve há quantos dias
+ *    (0 = venceu hoje) e a validade. Sem `paidUntil` registrada
+ *    (plano pago aprovado antes desse controle existir) também é
+ *    'overdue', com daysOverdue undefined. */
+export function paymentDueStatus(
+  s: Supplier,
+  now: Date = new Date(),
+): { status: 'free' | 'ok' | 'overdue'; daysOverdue?: number; paidUntil?: string } {
+  if (supplierPlan(s) === 'free') return { status: 'free' };
+  if (!s.paidUntil) return { status: 'overdue' };
+  const until = new Date(s.paidUntil);
+  if (Number.isNaN(until.getTime())) return { status: 'overdue' };
+  if (now <= until) return { status: 'ok', paidUntil: s.paidUntil };
+  const daysOverdue = Math.max(0, Math.floor((now.getTime() - until.getTime()) / (24 * 60 * 60 * 1000)));
+  return { status: 'overdue', daysOverdue, paidUntil: s.paidUntil };
+}
+
 /** Versão pública de um pedido (o que o fornecedor vê). */
 export function publicRequest(r: QuoteRequest): QuoteRequest {
   return { ...r };
@@ -574,6 +642,7 @@ CREATE TABLE IF NOT EXISTS qotta_suppliers (
   scope TEXT NOT NULL DEFAULT 'cidade', status TEXT NOT NULL DEFAULT 'pendente',
   plan TEXT NOT NULL DEFAULT 'free',
   receipt_photo TEXT, payment_status TEXT,
+  paid_until TIMESTAMPTZ, last_payment_confirmed_at TIMESTAMPTZ,
   access_code TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS qotta_requests (
@@ -597,6 +666,8 @@ CREATE TABLE IF NOT EXISTS qotta_quotes (
 ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
 ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS receipt_photo TEXT;
 ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS payment_status TEXT;
+ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS paid_until TIMESTAMPTZ;
+ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS last_payment_confirmed_at TIMESTAMPTZ;
 ALTER TABLE qotta_requests ADD COLUMN IF NOT EXISTS dismissed_by JSONB;
 ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_city TEXT;
 ALTER TABLE qotta_quotes ADD COLUMN IF NOT EXISTS supplier_state TEXT;
@@ -665,6 +736,10 @@ class PostgresStore implements Store {
       accessCode: s.access_code as string,
       receiptPhoto: (s.receipt_photo as string) || undefined,
       paymentStatus: (s.payment_status as PaymentStatus) || undefined,
+      paidUntil: s.paid_until ? new Date(s.paid_until as string).toISOString() : undefined,
+      lastPaymentConfirmedAt: s.last_payment_confirmed_at
+        ? new Date(s.last_payment_confirmed_at as string).toISOString()
+        : undefined,
       createdAt: new Date(s.created_at as string).toISOString(),
     };
   }
@@ -696,6 +771,8 @@ class PostgresStore implements Store {
           completePriceCents: Number(row.value.completePriceCents) || 0,
           pixKey: String(row.value.pixKey || ''),
           adminWhatsapp: String(row.value.adminWhatsapp || ''),
+          basicPeriodMonths: clampPeriodMonths(row.value.basicPeriodMonths ?? 1),
+          completePeriodMonths: clampPeriodMonths(row.value.completePeriodMonths ?? 1),
         };
       }
     }
@@ -718,6 +795,10 @@ class PostgresStore implements Store {
         accessCode: s.access_code as string,
         receiptPhoto: (s.receipt_photo as string) || undefined,
         paymentStatus: (s.payment_status as PaymentStatus) || undefined,
+        paidUntil: s.paid_until ? new Date(s.paid_until as string).toISOString() : undefined,
+        lastPaymentConfirmedAt: s.last_payment_confirmed_at
+          ? new Date(s.last_payment_confirmed_at as string).toISOString()
+          : undefined,
         createdAt: new Date(s.created_at as string).toISOString(),
       })),
       requests: req.rows.map((r: Record<string, unknown>) => ({
@@ -760,12 +841,14 @@ class PostgresStore implements Store {
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone`;
       }
       for (const s of data.suppliers) {
-        await client.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,receipt_photo,payment_status,access_code,created_at)
-          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${supplierPlan(s)},${s.receiptPhoto ?? null},${s.paymentStatus ?? null},${s.accessCode},${s.createdAt})
+        await client.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,receipt_photo,payment_status,paid_until,last_payment_confirmed_at,access_code,created_at)
+          VALUES (${s.id},${s.name},${s.whatsapp},${s.categoryId},${s.city},${s.state},${s.scope},${s.status},${supplierPlan(s)},${s.receiptPhoto ?? null},${s.paymentStatus ?? null},${s.paidUntil ?? null},${s.lastPaymentConfirmedAt ?? null},${s.accessCode},${s.createdAt})
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, whatsapp = EXCLUDED.whatsapp,
             category_id = EXCLUDED.category_id, city = EXCLUDED.city, state = EXCLUDED.state,
             scope = EXCLUDED.scope, status = EXCLUDED.status, plan = EXCLUDED.plan,
             receipt_photo = EXCLUDED.receipt_photo, payment_status = EXCLUDED.payment_status,
+            paid_until = EXCLUDED.paid_until,
+            last_payment_confirmed_at = EXCLUDED.last_payment_confirmed_at,
             access_code = EXCLUDED.access_code`;
       }
       for (const r of data.requests) {
@@ -834,8 +917,8 @@ class PostgresStore implements Store {
     return this.withTx(async (tx) => {
       const found = await tx.sql`SELECT * FROM qotta_suppliers WHERE whatsapp = ${supplier.whatsapp} LIMIT 1`;
       if (found.rows.length > 0) return { supplier: this.mapSupplier(found.rows[0]), created: false };
-      await tx.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,receipt_photo,payment_status,access_code,created_at)
-        VALUES (${supplier.id},${supplier.name},${supplier.whatsapp},${supplier.categoryId},${supplier.city},${supplier.state},${supplier.scope},${supplier.status},${supplierPlan(supplier)},${supplier.receiptPhoto ?? null},${supplier.paymentStatus ?? null},${supplier.accessCode},${supplier.createdAt})`;
+      await tx.sql`INSERT INTO qotta_suppliers (id,name,whatsapp,category_id,city,state,scope,status,plan,receipt_photo,payment_status,paid_until,last_payment_confirmed_at,access_code,created_at)
+        VALUES (${supplier.id},${supplier.name},${supplier.whatsapp},${supplier.categoryId},${supplier.city},${supplier.state},${supplier.scope},${supplier.status},${supplierPlan(supplier)},${supplier.receiptPhoto ?? null},${supplier.paymentStatus ?? null},${supplier.paidUntil ?? null},${supplier.lastPaymentConfirmedAt ?? null},${supplier.accessCode},${supplier.createdAt})`;
       return { supplier, created: true };
     });
   }

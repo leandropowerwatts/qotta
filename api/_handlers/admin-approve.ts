@@ -1,4 +1,4 @@
-import { getStore, newAccessCode } from '../_lib/store.js';
+import { getStore, newAccessCode, paidUntilForPlan } from '../_lib/store.js';
 import { json, readBody, str, unauthorized, verifyAdmin } from '../_lib/http.js';
 import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 import type { SupplierPlan } from '../_lib/store.js';
@@ -55,10 +55,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   supplier.status = 'ativo';
   supplier.plan = plan;
   supplier.accessCode = newAccessCode();
+  // Controle mensal: plano pago começa a valer na aprovação
+  // (aprovação + período configurado, padrão 1 mês). Plano gratuito
+  // não tem mensalidade.
+  const now = new Date();
+  if (plan === 'free') {
+    supplier.paidUntil = undefined;
+    supplier.lastPaymentConfirmedAt = undefined;
+  } else {
+    supplier.paidUntil = paidUntilForPlan(plan, data.settings.planSettings, now);
+    supplier.lastPaymentConfirmedAt = now.toISOString();
+  }
   await store.save(data);
   return json(res, 200, {
     ok: true,
-    supplier: { id: supplier.id, name: supplier.name, status: supplier.status, plan: supplier.plan },
+    supplier: { id: supplier.id, name: supplier.name, status: supplier.status, plan: supplier.plan, paidUntil: supplier.paidUntil },
     accessCode: supplier.accessCode,
     message: approveMessage(supplier.name, supplier.accessCode, plan),
   });

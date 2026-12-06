@@ -29,6 +29,47 @@ function brlToCents(v: string): number {
   return Number.isFinite(n) ? Math.max(0, Math.round(n * 100)) : 0;
 }
 
+/** Data ISO → "05/01/2026". */
+function fmtPaidDate(iso?: string): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  } catch {
+    return '';
+  }
+}
+
+/** Data + N meses (meses do calendário, com trava no fim do mês). */
+function addMonths(d: Date, months: number): Date {
+  const out = new Date(d);
+  const day = out.getDate();
+  out.setMonth(out.getMonth() + months);
+  if (out.getDate() < day) out.setDate(0);
+  return out;
+}
+/** Período de cobrança do plano (em meses), das configurações do
+ *  admin; padrão 1 mês (mensal). */
+function periodMonthsOf(plan: Plan, settings: PlanSettings | null): number {
+  const n = plan === 'basic' ? settings?.basicPeriodMonths : settings?.completePeriodMonths;
+  return n && n >= 1 && n <= 12 ? n : 1;
+}
+function periodLabel(months: number): string {
+  return months === 1 ? '1 mês' : `${months} meses`;
+}
+type PaymentState =
+  | { kind: 'free' }
+  | { kind: 'ok'; paidUntil: string }
+  | { kind: 'overdue'; daysOverdue?: number; paidUntil?: string };
+function paymentState(s: Supplier): PaymentState {
+  if ((s.plan || 'free') === 'free') return { kind: 'free' };
+  if (!s.paidUntil) return { kind: 'overdue' };
+  const until = new Date(s.paidUntil);
+  if (Number.isNaN(until.getTime())) return { kind: 'overdue' };
+  if (new Date() <= until) return { kind: 'ok', paidUntil: s.paidUntil };
+  const daysOverdue = Math.max(0, Math.floor((Date.now() - until.getTime()) / (24 * 60 * 60 * 1000)));
+  return { kind: 'overdue', daysOverdue, paidUntil: s.paidUntil };
+}
+
 export default function AdminApp() {
   const [isSet, setIsSet] = useState<boolean | null>(null);
   const [code, setCode] = useState(getAdminCode() || '');
@@ -48,7 +89,7 @@ export default function AdminApp() {
 
   // Configurações dos planos (valores, chave Pix, WhatsApp do admin).
   const [planSettings, setPlanSettings] = useState<PlanSettings | null>(null);
-  const [planForm, setPlanForm] = useState({ basic: '', complete: '', pixKey: '', adminWhatsapp: '' });
+  const [planForm, setPlanForm] = useState({ basic: '', complete: '', pixKey: '', adminWhatsapp: '', basicPeriod: '1', completePeriod: '1' });
   const [savingPlans, setSavingPlans] = useState(false);
 
   // Plano escolhido na aprovação de cada fornecedor pendente
@@ -56,6 +97,8 @@ export default function AdminApp() {
   const [approvePlan, setApprovePlan] = useState<Record<string, Plan>>({});
   const [planDraft, setPlanDraft] = useState<Record<string, Plan>>({});
   const [savingPlan, setSavingPlan] = useState<string | null>(null);
+  // Confirmação manual do pagamento mensal de um fornecedor pago.
+  const [confirmingPayment, setConfirmingPayment] = useState<string | null>(null);
 
   // Nova categoria
   const [catName, setCatName] = useState('');
@@ -77,6 +120,8 @@ export default function AdminApp() {
         complete: centsToBrl(data.planSettings.completePriceCents),
         pixKey: data.planSettings.pixKey || '',
         adminWhatsapp: data.planSettings.adminWhatsapp || '',
+        basicPeriod: String(data.planSettings.basicPeriodMonths || 1),
+        completePeriod: String(data.planSettings.completePeriodMonths || 1),
       });
     }
   }
@@ -92,6 +137,8 @@ export default function AdminApp() {
         completePriceCents: brlToCents(planForm.complete),
         pixKey: planForm.pixKey.trim(),
         adminWhatsapp: planForm.adminWhatsapp.replace(/\D/g, ''),
+        basicPeriodMonths: Math.min(12, Math.max(1, parseInt(planForm.basicPeriod, 10) || 1)),
+        completePeriodMonths: Math.min(12, Math.max(1, parseInt(planForm.completePeriod, 10) || 1)),
       });
       setPlanSettings(res.settings);
       setOk('Configurações dos planos salvas — já valem para os próximos cadastros.');
@@ -192,6 +239,28 @@ export default function AdminApp() {
       setError(err instanceof Error ? err.message : 'Não consegui alterar o plano.');
     } finally {
       setSavingPlan(null);
+    }
+  }
+
+  /** Confirma o pagamento mensal de um fornecedor pago: renova pelo
+   *  período configurado para o plano dele. Sem downgrade automático
+   *  — se atrasar, o admin muda o plano para Gratuito no controle
+   *  acima. */
+  async function confirmPayment(s: Supplier) {
+    const months = periodMonthsOf(s.plan || 'free', planSettings);
+    const until = fmtPaidDate(addMonths(new Date(), months).toISOString());
+    if (!window.confirm(`Confirmar o pagamento de ${s.name}?\nO plano vale por mais ${periodLabel(months)}, até ${until}.`)) return;
+    setError('');
+    setOk('');
+    setConfirmingPayment(s.id);
+    try {
+      const res = await api.adminConfirmPayment(code, s.id);
+      setOk(`Pagamento de ${s.name} confirmado — pago até ${fmtPaidDate(res.supplier.paidUntil)}.`);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui confirmar o pagamento.');
+    } finally {
+      setConfirmingPayment(null);
     }
   }
 
@@ -316,6 +385,11 @@ export default function AdminApp() {
   const pending = suppliers.filter((s) => s.status === 'pendente');
   const active = suppliers.filter((s) => s.status === 'ativo');
   const refused = suppliers.filter((s) => s.status === 'recusado');
+  // Resumo dos pagamentos mensais (só planos pagos ativos): o Leandro
+  // vê de relance quantos estão em dia e quantos estão atrasados.
+  const paidSuppliers = active.filter((s) => (s.plan || 'free') !== 'free');
+  const paidOkCount = paidSuppliers.filter((s) => paymentState(s).kind === 'ok').length;
+  const paidOverdueCount = paidSuppliers.length - paidOkCount;
 
   /* ---------------- Painel ---------------- */
   return (
@@ -323,6 +397,14 @@ export default function AdminApp() {
       <div className="card">
         <h2>Painel do administrador</h2>
         <p className="muted">{pending.length} pendente(s) • {active.length} ativo(s) • {refused.length} recusado(s)</p>
+        {paidSuppliers.length > 0 && (
+          <p className="small" style={{ marginTop: 6 }}>
+            💳 Pagamentos mensais: <b style={{ color: '#065f46' }}>✅ {paidOkCount} em dia</b>
+            {paidOverdueCount > 0 && (
+              <> • <b style={{ color: '#991b1b' }}>🔴 {paidOverdueCount} atrasado(s)</b></>
+            )}
+          </p>
+        )}
         <button className="linklike" type="button" onClick={logout}>Sair</button>
       </div>
 
@@ -351,7 +433,7 @@ export default function AdminApp() {
 
       <div className="card">
         <h2>💳 Planos e pagamento (Pix)</h2>
-        <p className="muted">Defina os valores dos planos pagos, a chave Pix para recebimento e o WhatsApp que recebe os comprovantes. O plano Gratuito não tem valor.</p>
+        <p className="muted">Defina os valores dos planos pagos, a chave Pix para recebimento e o WhatsApp que recebe os comprovantes. O plano Gratuito não tem valor. O período de cobrança define por quanto tempo vale cada pagamento (1 mês = mensal).</p>
         <form onSubmit={savePlanSettings}>
           <div className="row">
             <label className="field">
@@ -361,6 +443,16 @@ export default function AdminApp() {
             <label className="field">
               <span>Plano Completo — valor (R$)</span>
               <input type="text" inputMode="decimal" placeholder="0,00" value={planForm.complete} onChange={(e) => setPlanForm({ ...planForm, complete: e.target.value })} />
+            </label>
+          </div>
+          <div className="row">
+            <label className="field">
+              <span>Período de cobrança — Básico (meses)</span>
+              <input type="number" min={1} max={12} placeholder="1" value={planForm.basicPeriod} onChange={(e) => setPlanForm({ ...planForm, basicPeriod: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Período de cobrança — Completo (meses)</span>
+              <input type="number" min={1} max={12} placeholder="1" value={planForm.completePeriod} onChange={(e) => setPlanForm({ ...planForm, completePeriod: e.target.value })} />
             </label>
           </div>
           <label className="field">
@@ -447,6 +539,41 @@ export default function AdminApp() {
                 <> • Pagamento: <b>{PAYMENT_LABELS[s.paymentStatus || 'aguardando']}</b></>
               )}
             </p>
+            {(() => {
+              const ps = paymentState(s);
+              if (ps.kind === 'free') {
+                return (
+                  <p style={{ margin: '6px 0' }}>
+                    <span className="badge badge--gray">Gratuito — sem mensalidade</span>
+                  </p>
+                );
+              }
+              const overdueText =
+                ps.kind !== 'overdue'
+                  ? ''
+                  : ps.daysOverdue === undefined
+                    ? 'sem validade registrada'
+                    : ps.daysOverdue === 0
+                      ? 'venceu hoje'
+                      : `vencido há ${ps.daysOverdue} dia(s)`;
+              return (
+                <p style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '6px 0' }}>
+                  {ps.kind === 'ok' ? (
+                    <span className="badge badge--green">✅ Em dia — Pago até {fmtPaidDate(ps.paidUntil)}</span>
+                  ) : (
+                    <span className="badge badge--red">🔴 Atrasado — {overdueText}</span>
+                  )}
+                  <button
+                    className="btn btn--gold btn--sm"
+                    type="button"
+                    onClick={() => void confirmPayment(s)}
+                    disabled={confirmingPayment === s.id}
+                  >
+                    {confirmingPayment === s.id ? 'Confirmando…' : '💳 Confirmar pagamento'}
+                  </button>
+                </p>
+              );
+            })()}
             {s.receiptPhoto && (
               <div style={{ marginTop: 4, marginBottom: 8 }}>
                 <p className="small">Comprovante:</p>

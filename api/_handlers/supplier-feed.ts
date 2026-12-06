@@ -68,7 +68,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
   return json(res, 200, {
     ok: true,
-    supplier: { id: supplier.id, name: supplier.name, status: supplier.status, plan, canContactWhatsApp },
+    supplier: { id: supplier.id, name: supplier.name, status: supplier.status, plan, canContactWhatsApp, paidUntil: supplier.paidUntil },
     requests,
   });
 }

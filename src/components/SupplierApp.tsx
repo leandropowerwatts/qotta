@@ -11,28 +11,60 @@ import {
 type Plan = 'free' | 'basic' | 'complete';
 const PLAN_LABELS: Record<Plan, string> = { free: 'Gratuito', basic: 'Básico', complete: 'Completo' };
 
+/** Data ISO → "05/01/2026". */
+function fmtPaidDate(iso?: string): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  } catch {
+    return '';
+  }
+}
+
+/** O prazo do plano pago venceu? Sem validade registrada (plano pago
+ *  aprovado antes desse controle existir) também conta como vencido.
+ *  O vencimento NÃO tira o plano: o fornecedor continua com o plano
+ *  pago até o admin confirmar o pagamento ou mudar o plano. */
+function isPlanOverdue(s: Supplier): boolean {
+  if (s.plan !== 'basic' && s.plan !== 'complete') return false;
+  if (!s.paidUntil) return true;
+  const until = new Date(s.paidUntil);
+  if (Number.isNaN(until.getTime())) return true;
+  return new Date() > until;
+}
+
 /**
  * Painel de pagamento do plano (Pix) — usado depois do cadastro
- * (plano pago) e na tela de cadastro pendente. Mostra o valor, a
- * chave Pix com botão de copiar, o envio do comprovante por foto e o
- * botão que abre o WhatsApp do administrador com a mensagem pronta.
+ * (plano pago), na tela de cadastro pendente e na RENOVAÇÃO, quando o
+ * prazo do plano pago venceu. Mostra o valor, a chave Pix com botão
+ * de copiar, o envio do comprovante por foto e o botão que abre o
+ * WhatsApp do administrador com a mensagem pronta.
+ * `mode='renovacao'`: o fornecedor já é ativo e está renovando — o
+ * vencimento NÃO tira o plano dele: ele continua com o plano pago
+ * até o admin confirmar o pagamento ou mudar o plano para Gratuito.
  */
-function PixPaymentPanel({ supplierId, accessCode, supplierName, plan, settings, paymentStatus, onSent }: {
+function PixPaymentPanel({ supplierId, accessCode, supplierName, plan, settings, paymentStatus, mode = 'cadastro', periodMonths, onSent }: {
   supplierId: string;
   accessCode: string;
   supplierName: string;
   plan: 'basic' | 'complete';
   settings: PlanSettings | null;
   paymentStatus?: string;
+  mode?: 'cadastro' | 'renovacao';
+  periodMonths?: number;
   onSent: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [sent, setSent] = useState(paymentStatus === 'comprovante-enviado');
+  // Na renovação o comprovante é sempre novo: mesmo que o fornecedor
+  // já tenha enviado um no cadastro, aqui começa como "não enviado".
+  const [sent, setSent] = useState(mode === 'renovacao' ? false : paymentStatus === 'comprovante-enviado');
   const [copied, setCopied] = useState(false);
   const price = plan === 'basic' ? (settings?.basicPriceCents || 0) : (settings?.completePriceCents || 0);
   const pixKey = settings?.pixKey || '';
   const adminWa = settings?.adminWhatsapp || '';
+  const period = periodMonths && periodMonths >= 1 && periodMonths <= 12 ? periodMonths : 1;
+  const periodText = period === 1 ? '1 mês' : `${period} meses`;
 
   async function copyPixKey() {
     if (!pixKey) return;
@@ -62,9 +94,10 @@ function PixPaymentPanel({ supplierId, accessCode, supplierName, plan, settings,
 
   return (
     <div className="card" style={{ borderColor: 'var(--gold-dark)' }}>
-      <h3>💳 Pagamento do plano {PLAN_LABELS[plan]}</h3>
+      <h3>{mode === 'renovacao' ? `💳 Renovar o plano ${PLAN_LABELS[plan]}` : `💳 Pagamento do plano ${PLAN_LABELS[plan]}`}</h3>
       <p>
         Valor: <b>{price > 0 ? brl(price) : 'valor a definir pelo administrador'}</b>
+        {price > 0 && ` (a cada ${periodText})`}
       </p>
       {price > 0 && pixKey ? (
         <>
@@ -84,9 +117,17 @@ function PixPaymentPanel({ supplierId, accessCode, supplierName, plan, settings,
       )}
       {error && <div className="alert alert--err">{error}</div>}
       {sent ? (
-        <div className="alert alert--ok">✅ Comprovante enviado! O administrador vai conferir o pagamento e aprovar seu cadastro. Se quiser, pode enviar novamente abaixo.</div>
+        <div className="alert alert--ok">
+          {mode === 'renovacao'
+            ? `✅ Comprovante enviado! O administrador vai conferir o pagamento e renovar seu plano por mais ${periodText}.`
+            : '✅ Comprovante enviado! O administrador vai conferir o pagamento e aprovar seu cadastro. Se quiser, pode enviar novamente abaixo.'}
+        </div>
       ) : (
-        <div className="alert alert--warn">⏳ Pagamento aguardando comprovante — seu cadastro só é aprovado depois da confirmação do pagamento.</div>
+        <div className="alert alert--warn">
+          {mode === 'renovacao'
+            ? '⏳ Pagamento aguardando comprovante — seu plano continua ativo enquanto o administrador confere.'
+            : '⏳ Pagamento aguardando comprovante — seu cadastro só é aprovado depois da confirmação do pagamento.'}
+        </div>
       )}
       <label className="photo-btn">
         {busy ? 'Enviando…' : sent ? '📎 Enviar outro comprovante (foto)' : '📎 Anexar comprovante (foto)'}
@@ -103,7 +144,9 @@ function PixPaymentPanel({ supplierId, accessCode, supplierName, plan, settings,
         <div style={{ marginTop: 10 }}>
           <a
             className="btn btn--ghost"
-            href={waLink(adminWa, `Olá! Sou ${supplierName}. Me cadastrei no Qotta no plano ${PLAN_LABELS[plan]}${price > 0 ? ` (${brl(price)})` : ''} e fiz o Pix. Estou enviando o comprovante.`)}
+            href={waLink(adminWa, mode === 'renovacao'
+              ? `Olá! Sou ${supplierName}. Quero renovar meu plano ${PLAN_LABELS[plan]} no Qotta${price > 0 ? ` (${brl(price)} a cada ${periodText})` : ''} e fiz o Pix. Estou enviando o comprovante.`
+              : `Olá! Sou ${supplierName}. Me cadastrei no Qotta no plano ${PLAN_LABELS[plan]}${price > 0 ? ` (${brl(price)})` : ''} e fiz o Pix. Estou enviando o comprovante.`)}
             target="_blank"
             rel="noreferrer"
             style={{ textDecoration: 'none', textAlign: 'center' }}
@@ -184,10 +227,14 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   const loadFeed = useCallback(async (id: string) => {
     try {
       const data = await api.supplierFeed(id);
-      // O plano pode ter mudado no admin depois do login: mantém o
-      // plano do fornecedor atualizado com o que a API devolve.
+      // O plano e a validade podem ter mudado no admin depois do login:
+      // mantém os dados do fornecedor atualizados com o que a API devolve.
       if (data.supplier?.plan) {
-        setSupplierState((prev) => (prev ? { ...prev, plan: data.supplier.plan } : prev));
+        setSupplierState((prev) => (prev ? {
+          ...prev,
+          plan: data.supplier.plan,
+          paidUntil: data.supplier.paidUntil !== undefined ? data.supplier.paidUntil : prev.paidUntil,
+        } : prev));
       }
       const ids = data.requests.map((r) => r.id);
       if (firstPoll.current) {
@@ -463,6 +510,11 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   }
 
   /* ---------------- Feed de pedidos ---------------- */
+  // Aviso de vencimento do plano pago (bem visível, no topo): o
+  // fornecedor continua com o plano até o admin confirmar o pagamento
+  // ou mudar o plano para Gratuito — nada é tirado automaticamente.
+  const planOverdue = supplier ? isPlanOverdue(supplier) : false;
+
   return (
     <div className="page">
       <div className="card">
@@ -481,6 +533,38 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
         </p>
         <button className="linklike" type="button" onClick={logout}>Sair</button>
       </div>
+
+      {planOverdue && (supplier.plan === 'basic' || supplier.plan === 'complete') && (
+        <>
+          <div className="card" style={{ borderColor: '#dc2626' }}>
+            <div className="alert alert--err" style={{ fontSize: 16, fontWeight: 700 }}>
+              ⚠️ Seu plano está vencido, faça o pagamento
+            </div>
+            <p>
+              Seu plano {PLAN_LABELS[supplier.plan]} venceu
+              {supplier.paidUntil ? ` em ${fmtPaidDate(supplier.paidUntil)}` : ''}.
+              Para manter as vantagens do plano pago, faça o Pix do valor abaixo e envie o comprovante.
+            </p>
+            <p className="small muted">
+              Enquanto isso, nada muda: você continua com o plano pago até o administrador confirmar seu pagamento ou mudar seu plano.
+            </p>
+          </div>
+          <PixPaymentPanel
+            supplierId={supplier.id}
+            accessCode={getSupplier()?.accessCode || ''}
+            supplierName={supplier.name}
+            plan={supplier.plan}
+            settings={planSettings}
+            paymentStatus={supplier.paymentStatus}
+            mode="renovacao"
+            periodMonths={supplier.plan === 'basic' ? planSettings?.basicPeriodMonths : planSettings?.completePeriodMonths}
+            onSent={() => {
+              const saved = getSupplier();
+              if (saved) void api.supplierEnter(saved.accessCode).then((res) => setSupplierState(res.supplier)).catch(() => {});
+            }}
+          />
+        </>
+      )}
 
       {error && <div className="alert alert--err">{error}</div>}
       {ok && <div className="alert alert--ok">{ok}</div>}

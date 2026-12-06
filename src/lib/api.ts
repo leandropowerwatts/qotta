@@ -36,6 +36,12 @@ export interface Supplier {
   receiptPhoto?: string;
   /** Status do pagamento do plano escolhido no cadastro. */
   paymentStatus?: 'nao-aplicavel' | 'aguardando' | 'comprovante-enviado';
+  /** Controle mensal (só planos pagos): data ISO até quando o
+   *  pagamento vale (aprovação + 30 dias; o admin renova confirmando
+   *  o pagamento). Ausente em plano pago = sem validade registrada. */
+  paidUntil?: string;
+  /** Data ISO da última confirmação manual de pagamento no Admin. */
+  lastPaymentConfirmedAt?: string;
   accessCode?: string;
   createdAt: string;
 }
@@ -46,6 +52,9 @@ export interface PlanSettings {
   completePriceCents: number;
   pixKey: string;
   adminWhatsapp: string;
+  /** Período de cobrança em meses (1–12; padrão 1 = mensal). */
+  basicPeriodMonths: number;
+  completePeriodMonths: number;
 }
 
 export interface Quote {
@@ -199,7 +208,7 @@ export const api = {
     }),
 
   supplierFeed: (supplierId: string) =>
-    call<{ ok: boolean; supplier: { id: string; name: string; status: string; plan?: 'free' | 'basic' | 'complete'; canContactWhatsApp?: boolean }; requests: QuoteRequest[] }>(
+    call<{ ok: boolean; supplier: { id: string; name: string; status: string; plan?: 'free' | 'basic' | 'complete'; canContactWhatsApp?: boolean; paidUntil?: string }; requests: QuoteRequest[] }>(
       `/api/supplier-feed?supplierId=${encodeURIComponent(supplierId)}`,
     ),
 
@@ -274,6 +283,13 @@ export const api = {
     call<{ ok: boolean; supplier: { id: string; name: string; status: string; plan: 'free' | 'basic' | 'complete' } }>('/api/admin-set-plan', {
       method: 'POST',
       body: JSON.stringify({ code, supplierId, plan }),
+    }),
+  /** Admin confirma o pagamento mensal de um fornecedor pago
+   *  (renova por mais 30 dias a partir de hoje). */
+  adminConfirmPayment: (code: string, supplierId: string) =>
+    call<{ ok: boolean; supplier: { id: string; name: string; status: string; plan: 'free' | 'basic' | 'complete'; paidUntil?: string; lastPaymentConfirmedAt?: string; paymentStatus?: string } }>('/api/admin-confirm-payment', {
+      method: 'POST',
+      body: JSON.stringify({ code, supplierId }),
     }),
   adminReject: (code: string, supplierId: string) =>
     call<{ ok: boolean }>('/api/admin-reject', {
