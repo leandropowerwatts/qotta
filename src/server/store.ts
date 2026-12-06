@@ -26,8 +26,11 @@ export type SupplierStatus = 'pendente' | 'ativo' | 'recusado';
 /** Status do pagamento do plano escolhido no cadastro.
  *  - 'nao-aplicavel': plano Gratuito (não há o que pagar).
  *  - 'aguardando': plano pago escolhido, aguardando o comprovante.
- *  - 'comprovante-enviado': o fornecedor anexou o comprovante. */
-export type PaymentStatus = 'nao-aplicavel' | 'aguardando' | 'comprovante-enviado';
+ *  - 'comprovante-enviado': o fornecedor anexou o comprovante.
+ *  - 'pago': pagamento confirmado pelo admin — comprovante APAGADO
+ *    (não fica armazenado) e fornecedor em dia até paidUntil. No
+ *    próximo ciclo o fornecedor envia um comprovante novo. */
+export type PaymentStatus = 'nao-aplicavel' | 'aguardando' | 'comprovante-enviado' | 'pago';
 /** Plano do fornecedor: 'free' (gratuito), 'basic' (básico, pago 1)
  *  ou 'complete' (completo, pago 2).
  *  Visibilidade no feed (por categoria do fornecedor):
@@ -80,7 +83,10 @@ export interface Supplier {
    *  (só admin e o próprio fornecedor logado). */
   accessCode: string;
   /** Comprovante de pagamento do plano (foto base64) — só planos pagos.
-   *  Fica salvo junto ao pedido de cadastro e aparece no Admin. */
+   *  Fica salvo junto ao pedido de cadastro e aparece no Admin ATÉ o
+   *  admin confirmar o pagamento: na confirmação o comprovante é
+   *  APAGADO do banco (não fica armazenado) e o status vira 'pago'.
+   *  No próximo ciclo o fornecedor envia um comprovante novo. */
   receiptPhoto?: string;
   /** Status do pagamento do plano escolhido no cadastro. */
   paymentStatus?: PaymentStatus;

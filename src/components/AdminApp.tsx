@@ -19,6 +19,9 @@ const PAYMENT_LABELS: Record<string, string> = {
   'nao-aplicavel': 'Não se aplica (plano gratuito)',
   aguardando: '⏳ Aguardando comprovante',
   'comprovante-enviado': '📎 Comprovante enviado',
+  // Pagamento confirmado pelo admin: o comprovante foi apagado e o
+  // fornecedor está em dia — não fica nada acumulado no Admin.
+  pago: '✅ Pago — em dia',
 };
 
 function centsToBrl(cents: number): string {
@@ -266,7 +269,7 @@ export default function AdminApp() {
   async function confirmPayment(s: Supplier) {
     const months = periodMonthsOf(s.plan || 'free', planSettings);
     const until = fmtPaidDate(addMonths(new Date(), months).toISOString());
-    if (!window.confirm(`Confirmar o pagamento de ${s.name}?\nO plano vale por mais ${periodLabel(months)}, até ${until}.`)) return;
+    if (!window.confirm(`Confirmar o pagamento de ${s.name}?\nO plano vale por mais ${periodLabel(months)}, até ${until}.\nO comprovante enviado será apagado (não fica armazenado).`)) return;
     setError('');
     setOk('');
     setConfirmingPayment(s.id);

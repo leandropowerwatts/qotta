@@ -6,8 +6,13 @@ import type { ApiRequest, ApiResponse } from '../_lib/http.js';
  * POST /api/admin-confirm-payment { code, supplierId } — admin confirma
  * o pagamento mensal de um fornecedor de plano pago. Renova pelo
  * período configurado (paidUntil = hoje + período, padrão 1 mês) e
- * registra a data da confirmação. Só vale para fornecedor ATIVO de
- * plano pago (Básico ou Completo); plano gratuito não tem mensalidade.
+ * registra a data da confirmação. E APAGA o comprovante: a foto do
+ * comprovante (base64) é removida da linha do fornecedor no banco e o
+ * status do pagamento vira 'pago' — o comprovante não fica armazenado
+ * no Admin depois da confirmação. No próximo ciclo o fornecedor envia
+ * um comprovante novo, que aparece no Admin até ser confirmado.
+ * Só vale para fornecedor ATIVO de plano pago (Básico ou Completo);
+ * plano gratuito não tem mensalidade.
  * Sem downgrade automático: quando atrasa, o admin muda o plano para
  * Gratuito pelo controle de plano (admin-set-plan), se quiser.
  */
@@ -34,6 +39,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const now = new Date();
   supplier.paidUntil = paidUntilForPlan(supplierPlan(supplier), data.settings.planSettings, now);
   supplier.lastPaymentConfirmedAt = now.toISOString();
+  // O comprovante não fica armazenado: ao confirmar o pagamento, a
+  // foto (base64) é removida da linha do fornecedor e o status vira
+  // 'pago'. O upsert do Postgres grava receipt_photo = NULL, então o
+  // dado some de fato do banco, não é só escondido no front. No
+  // próximo ciclo o fornecedor envia um comprovante novo.
+  supplier.receiptPhoto = undefined;
+  supplier.paymentStatus = 'pago';
   await store.save(data);
   const status = paymentDueStatus(supplier, now);
   return json(res, 200, {

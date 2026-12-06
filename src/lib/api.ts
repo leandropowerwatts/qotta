@@ -40,7 +40,7 @@ export interface Supplier {
   /** Comprovante de pagamento do plano (foto) — só planos pagos. */
   receiptPhoto?: string;
   /** Status do pagamento do plano escolhido no cadastro. */
-  paymentStatus?: 'nao-aplicavel' | 'aguardando' | 'comprovante-enviado';
+  paymentStatus?: 'nao-aplicavel' | 'aguardando' | 'comprovante-enviado' | 'pago';
   /** Controle mensal (só planos pagos): data ISO até quando o
    *  pagamento vale (aprovação + 30 dias; o admin renova confirmando
    *  o pagamento). Ausente em plano pago = sem validade registrada. */
