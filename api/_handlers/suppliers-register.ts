@@ -1,4 +1,4 @@
-import { getStore, newAccessCode, onlyDigits, uid } from '../_lib/store.js';
+import { categoryVisible, getStore, newAccessCode, onlyDigits, uid } from '../_lib/store.js';
 import { badRequest, json, readBody, str } from '../_lib/http.js';
 import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 import type { PaymentStatus, Scope, SupplierPlan } from '../_lib/store.js';
@@ -30,8 +30,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   const store = getStore();
   const data = await store.load();
-  if (!data.categories.some((c) => c.id === categoryId)) {
+  const category = data.categories.find((c) => c.id === categoryId);
+  if (!category) {
     return badRequest(res, 'Categoria não encontrada.');
+  }
+  if (!categoryVisible(category)) {
+    return badRequest(res, 'Essa categoria não está disponível para novos cadastros no momento.');
   }
   if (data.suppliers.some((s) => onlyDigits(s.whatsapp) === whatsapp && whatsapp)) {
     return badRequest(res, 'Este WhatsApp já está cadastrado.');

@@ -1,4 +1,4 @@
-import { getStore, onlyDigits, uid } from '../_lib/store.js';
+import { categoryVisible, getStore, onlyDigits, uid } from '../_lib/store.js';
 import { badRequest, json, readBody, str, validPhoto } from '../_lib/http.js';
 import type { ApiRequest, ApiResponse } from '../_lib/http.js';
 import type { Scope } from '../_lib/store.js';
@@ -36,6 +36,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const fresh = await store.load();
   const category = fresh.categories.find((c) => c.id === categoryId);
   if (!category) return badRequest(res, 'Categoria não encontrada.');
+  if (!categoryVisible(category)) {
+    return badRequest(res, 'Essa categoria não está disponível no momento.');
+  }
 
   let clientId = str(body.clientId);
   let client = fresh.clients.find((c) => c.id === clientId)
@@ -61,5 +64,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   };
   fresh.requests.unshift(request);
   await store.save(fresh);
-  return json(res, 200, { ok: true, id: request.id, request });
+  // Quantos fornecedores ativos existem nessa categoria — o cliente
+  // precisa saber quando não há ninguém para responder o pedido.
+  const activeSuppliers = fresh.suppliers.filter(
+    (s) => s.categoryId === categoryId && s.status === 'ativo',
+  ).length;
+  return json(res, 200, { ok: true, id: request.id, request, activeSuppliers });
 }

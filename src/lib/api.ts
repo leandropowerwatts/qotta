@@ -7,6 +7,9 @@ export interface Category {
   id: string;
   name: string;
   icon: CategoryIcon;
+  /** Visível para cliente e cadastro de fornecedor. Ausente = visível.
+   *  O Admin vê todas e pode mostrar/esconder cada uma. */
+  visible?: boolean;
   createdAt: string;
   /** Quantos fornecedores ativos há nessa categoria (0 = ninguém para responder ainda). */
   activeSuppliers?: number;
@@ -148,6 +151,11 @@ export const api = {
     call<{ ok: boolean }>('/api/categories', {
       method: 'POST',
       body: JSON.stringify({ action: 'delete', code, id }),
+    }),
+  setCategoryVisibility: (code: string, id: string, visible: boolean) =>
+    call<{ ok: boolean; category: Category }>('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'set-visibility', code, id, visible }),
     }),
 
   clientEnter: (phone: string, name?: string) =>

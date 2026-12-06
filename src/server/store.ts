@@ -46,6 +46,13 @@ export interface Category {
   id: string;
   name: string;
   icon: CategoryIcon;
+  /** Visível para cliente e cadastro de fornecedor. Ausente = visível
+   *  (categorias criadas antes desse campo existirem). O Admin vê
+   *  todas e pode mostrar/esconder cada uma — a categoria escondida
+   *  continua no banco (com pedidos e fornecedores) e volta quando o
+   *  admin reativar. Lançamento do Qotta (2026-12-05): só "Motos"
+   *  visível; as outras 5 ficam guardadas para a expansão. */
+  visible?: boolean;
   createdAt: string;
 }
 
@@ -284,8 +291,12 @@ export function emptyData(): StoreData {
  * NÃO inclui código de admin — o admin define o próprio código no
  * primeiro uso.
  * Categorias (6, definidas por Leandro em 2026-12-05): "Resistência Elétrica"
- * (zap), "Loja de motos" (car), "Autopeças" (wrench), "Carros" (car),
+ * (zap), "Motos" (car), "Autopeças" (wrench), "Carros" (car),
  * "Construção Civil" (home) e "Roupas e Moda" (shirt).
+ * Lançamento (2026-12-05): só "Motos" é visível para cliente e cadastro
+ * de fornecedor; as outras 5 nascem ocultas e o Admin reativa cada uma
+ * quando chegar a expansão do nicho. O nome antigo da categoria de
+ * motos era "Loja de motos" — renomeado para "Motos" no lançamento.
  * Fornecedores ativos com escopo Brasil: Power Watts e Gislaine.
  *
  * IDs FIXOS: se dois seeds rodarem em paralelo (o app chama /api/seed
@@ -306,12 +317,12 @@ export function seedInto(data: StoreData): boolean {
       data.categories.some((c) => c.name.toLowerCase() === name.toLowerCase());
     const hasSup = (name: string) =>
       data.suppliers.some((s) => s.name.toLowerCase() === name.toLowerCase());
-    const catResistencia: Category = { id: 'cat-resistencia', name: 'Resistência Elétrica', icon: 'zap', createdAt: now };
-    const catMotos: Category = { id: 'cat-motos', name: 'Loja de motos', icon: 'car', createdAt: now };
-    const catAutopecas: Category = { id: 'cat-autopecas', name: 'Autopeças', icon: 'wrench', createdAt: now };
-    const catCarros: Category = { id: 'cat-carros', name: 'Carros', icon: 'car', createdAt: now };
-    const catConstrucao: Category = { id: 'cat-construcao', name: 'Construção Civil', icon: 'home', createdAt: now };
-    const catRoupas: Category = { id: 'cat-roupas', name: 'Roupas e Moda', icon: 'shirt', createdAt: now };
+    const catResistencia: Category = { id: 'cat-resistencia', name: 'Resistência Elétrica', icon: 'zap', visible: false, createdAt: now };
+    const catMotos: Category = { id: 'cat-motos', name: 'Motos', icon: 'car', visible: true, createdAt: now };
+    const catAutopecas: Category = { id: 'cat-autopecas', name: 'Autopeças', icon: 'wrench', visible: false, createdAt: now };
+    const catCarros: Category = { id: 'cat-carros', name: 'Carros', icon: 'car', visible: false, createdAt: now };
+    const catConstrucao: Category = { id: 'cat-construcao', name: 'Construção Civil', icon: 'home', visible: false, createdAt: now };
+    const catRoupas: Category = { id: 'cat-roupas', name: 'Roupas e Moda', icon: 'shirt', visible: false, createdAt: now };
     for (const c of [catResistencia, catMotos, catAutopecas, catCarros, catConstrucao, catRoupas]) {
       if (!hasCat(c.name)) data.categories.push(c);
     }
@@ -347,6 +358,22 @@ export function seedInto(data: StoreData): boolean {
     }
     data.seeded = true;
     changed = true;
+  }
+  // Migração do lançamento (2026-12-05, roda sempre, idempotente):
+  // 1) renomeia a categoria de motos de "Loja de motos" para "Motos";
+  // 2) categorias antigas sem o campo `visible` ganham o valor do
+  // lançamento — só "Motos" visível, as outras ocultas. Categorias
+  // que já têm `visible` definido (o admin mostrou/escondeu depois)
+  // nunca são tocadas aqui.
+  for (const c of data.categories) {
+    if (c.name.toLowerCase() === 'loja de motos') {
+      c.name = 'Motos';
+      changed = true;
+    }
+    if (c.visible === undefined) {
+      c.visible = c.id === 'cat-motos' || c.name === 'Motos';
+      changed = true;
+    }
   }
   // Reparo (roda mesmo quando o seed já foi feito): se um fornecedor
   // seed ficou com um categoryId que não existe mais — ex.: as
@@ -388,6 +415,12 @@ export function supplierInScope(supplier: Supplier, req: QuoteRequest): boolean 
   if (req.scope === 'estado') return true;
   // pedido "cidade"
   return supplier.scope === 'estado' || supplier.city === (req.city || '');
+}
+
+/** A categoria aparece para o cliente e no cadastro de fornecedor?
+ *  Ausente (dados antigos) = visível. */
+export function categoryVisible(c: Category): boolean {
+  return c.visible !== false;
 }
 
 /** Versão pública de um fornecedor: SEM o código de acesso. */
@@ -630,6 +663,7 @@ class FileStore implements Store {
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS qotta_categories (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT NOT NULL,
+  visible BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS qotta_clients (
@@ -663,6 +697,7 @@ CREATE TABLE IF NOT EXISTS qotta_quotes (
 );
 -- Migração para bancos já criados antes dessas colunas existirem
 -- (CREATE TABLE IF NOT EXISTS não altera tabelas existentes).
+ALTER TABLE qotta_categories ADD COLUMN IF NOT EXISTS visible BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
 ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS receipt_photo TEXT;
 ALTER TABLE qotta_suppliers ADD COLUMN IF NOT EXISTS payment_status TEXT;
@@ -780,6 +815,7 @@ class PostgresStore implements Store {
       seeded,
       categories: cat.rows.map((c: Record<string, unknown>) => ({
         id: c.id as string, name: c.name as string, icon: c.icon as CategoryIcon,
+        visible: c.visible === false ? false : true,
         createdAt: new Date(c.created_at as string).toISOString(),
       })),
       clients: cli.rows.map((c: Record<string, unknown>) => ({
@@ -831,9 +867,9 @@ class PostgresStore implements Store {
     // comentário na interface Store). Serializado pelo advisory lock.
     await this.withTx(async (client) => {
       for (const c of data.categories) {
-        await client.sql`INSERT INTO qotta_categories (id,name,icon,created_at)
-          VALUES (${c.id},${c.name},${c.icon},${c.createdAt})
-          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, icon = EXCLUDED.icon`;
+        await client.sql`INSERT INTO qotta_categories (id,name,icon,visible,created_at)
+          VALUES (${c.id},${c.name},${c.icon},${categoryVisible(c)},${c.createdAt})
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, icon = EXCLUDED.icon, visible = EXCLUDED.visible`;
       }
       for (const c of data.clients) {
         await client.sql`INSERT INTO qotta_clients (id,name,phone,created_at)

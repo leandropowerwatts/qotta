@@ -336,6 +336,17 @@ export default function AdminApp() {
     }
   }
 
+  async function toggleCategoryVisibility(c: Category) {
+    const next = c.visible === false;
+    try {
+      await api.setCategoryVisibility(code, c.id, next);
+      setOk(next ? `Categoria "${c.name}" visível para clientes e fornecedores.` : `Categoria "${c.name}" oculta — continua no banco e volta quando você reativar.`);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui mudar a visibilidade da categoria.');
+    }
+  }
+
   function logout() {
     clearAdminCode();
     setLogged(false);
@@ -650,8 +661,16 @@ export default function AdminApp() {
               </form>
             ) : (
               <>
-                <b>{CATEGORY_ICONS[c.icon]} {c.name}</b>
+                <b>{CATEGORY_ICONS[c.icon]} {c.name}</b>{' '}
+                {c.visible === false ? (
+                  <span className="small" style={{ color: 'var(--amber, #b45309)' }}>🙈 Oculta (só o admin vê)</span>
+                ) : (
+                  <span className="small" style={{ color: 'var(--green, #15803d)' }}>✅ Visível</span>
+                )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                  <button className="btn btn--ghost btn--sm" type="button" onClick={() => void toggleCategoryVisibility(c)}>
+                    {c.visible === false ? '👁️ Mostrar' : '🙈 Ocultar'}
+                  </button>
                   <button className="btn btn--ghost btn--sm" type="button" onClick={() => setEditingCat(c)}>Editar</button>
                   <button className="btn btn--danger btn--sm" type="button" onClick={() => void deleteCategory(c)}>Excluir</button>
                 </div>
