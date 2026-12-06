@@ -158,6 +158,10 @@ export interface AdminSettings {
   failedAttempts: Record<string, { count: number; firstAt: number; lockedUntil?: number }>;
   /** Configurações dos planos (valores, chave Pix, WhatsApp do admin). */
   planSettings?: PlanSettings;
+  /** Migrações de dados já executadas (chave → true). Uma migração com
+   *  a flag marcada nunca roda de novo — sem isso, um re-seed poderia
+   *  desfazer escolhas feitas depois pelo admin. */
+  migrations?: Record<string, boolean>;
 }
 
 export interface StoreData {
@@ -359,21 +363,25 @@ export function seedInto(data: StoreData): boolean {
     data.seeded = true;
     changed = true;
   }
-  // Migração do lançamento (2026-12-05, roda sempre, idempotente):
+  // Migração do lançamento (2026-12-05, roda UMA vez, guardada pela
+  // flag `motosLaunchVisibility` em settings.migrations):
   // 1) renomeia a categoria de motos de "Loja de motos" para "Motos";
-  // 2) categorias antigas sem o campo `visible` ganham o valor do
-  // lançamento — só "Motos" visível, as outras ocultas. Categorias
-  // que já têm `visible` definido (o admin mostrou/escondeu depois)
-  // nunca são tocadas aqui.
-  for (const c of data.categories) {
-    if (c.name.toLowerCase() === 'loja de motos') {
-      c.name = 'Motos';
-      changed = true;
-    }
-    if (c.visible === undefined) {
+  // 2) deixa só "Motos" visível; as outras 5 ficam ocultas (o admin
+  // reativa cada uma depois, na expansão).
+  // A flag é necessária porque NÃO dá para usar `visible === undefined`
+  // como sinal de "ainda não migrado": no Postgres a coluna nova nasce
+  // com DEFAULT true, então as linhas antigas já chegam com
+  // visible=true — sem a flag, a migração nunca esconderia ninguém.
+  // Com a flag marcada, a migração nunca roda de novo e nunca desfaz
+  // uma escolha de visibilidade feita pelo admin depois.
+  const migrations = data.settings.migrations ?? {};
+  if (!migrations.motosLaunchVisibility) {
+    for (const c of data.categories) {
+      if (c.name.toLowerCase() === 'loja de motos') c.name = 'Motos';
       c.visible = c.id === 'cat-motos' || c.name === 'Motos';
-      changed = true;
     }
+    data.settings.migrations = { ...migrations, motosLaunchVisibility: true };
+    changed = true;
   }
   // Reparo (roda mesmo quando o seed já foi feito): se um fornecedor
   // seed ficou com um categoryId que não existe mais — ex.: as
@@ -810,6 +818,9 @@ class PostgresStore implements Store {
           completePeriodMonths: clampPeriodMonths(row.value.completePeriodMonths ?? 1),
         };
       }
+      if (row.key === 'migrations' && row.value) {
+        settings.migrations = row.value as Record<string, boolean>;
+      }
     }
     return {
       seeded,
@@ -914,6 +925,8 @@ class PostgresStore implements Store {
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('throttle', ${JSON.stringify(data.settings.failedAttempts)}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('plan-settings', ${JSON.stringify(data.settings.planSettings ?? null)}::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('migrations', ${JSON.stringify(data.settings.migrations ?? null)}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('seeded', ${JSON.stringify({ done: data.seeded })}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
