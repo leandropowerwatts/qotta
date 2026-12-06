@@ -174,6 +174,9 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   const [ok, setOk] = useState('');
 
   const [feed, setFeed] = useState<QuoteRequest[]>([]);
+  // Aba do feed: pedidos em aberto (sem orçamento do fornecedor) ou
+  // respondidos (com orçamento). Padrão: em aberto.
+  const [feedTab, setFeedTab] = useState<'open' | 'answered'>('open');
   const firstPoll = useRef(true);
 
   // Cadastro
@@ -515,6 +518,15 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
   // ou mudar o plano para Gratuito — nada é tirado automaticamente.
   const planOverdue = supplier ? isPlanOverdue(supplier) : false;
 
+  // Abas do feed: em aberto = sem orçamento do fornecedor; respondidos
+  // = com orçamento. Dispensados já saem do feed e não entram em
+  // nenhuma aba. A ordenação dentro de cada aba é a mesma do feed
+  // (dentro do escopo primeiro, depois mesmo estado, depois outros
+  // estados; mais recentes primeiro dentro de cada grupo).
+  const openFeed = feed.filter((r) => !r.myQuote);
+  const answeredFeed = feed.filter((r) => !!r.myQuote);
+  const visibleFeed = feedTab === 'open' ? openFeed : answeredFeed;
+
   return (
     <div className="page">
       <div className="card">
@@ -569,11 +581,27 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
       {error && <div className="alert alert--err">{error}</div>}
       {ok && <div className="alert alert--ok">{ok}</div>}
 
-      {feed.length === 0 && (
+      {feed.length === 0 ? (
         <div className="card"><p className="muted">Nenhum pedido na sua categoria por enquanto. Assim que um cliente pedir, aparece aqui — com som e voz.</p></div>
-      )}
+      ) : (
+        <>
+          <div className="tabs">
+            <button type="button" className={feedTab === 'open' ? 'active' : ''} onClick={() => setFeedTab('open')}>
+              📥 Em aberto ({openFeed.length})
+            </button>
+            <button type="button" className={feedTab === 'answered' ? 'active' : ''} onClick={() => setFeedTab('answered')}>
+              ✅ Respondidos ({answeredFeed.length})
+            </button>
+          </div>
+          {visibleFeed.length === 0 && (
+            <div className="card"><p className="muted">
+              {feedTab === 'open'
+                ? 'Nenhum pedido em aberto — todos os pedidos da sua lista já foram respondidos.'
+                : 'Você ainda não respondeu nenhum pedido. Os pedidos que você orçar aparecem aqui.'}
+            </p></div>
+          )}
 
-      {feed.map((r) => {
+      {visibleFeed.map((r) => {
         // Fonte da verdade é a API (canContactWhatsApp vem no feed);
         // o plano do fornecedor logado é o fallback.
         const canContact = r.canContactWhatsApp ?? (supplier.plan === 'basic' || supplier.plan === 'complete');
@@ -682,6 +710,8 @@ export default function SupplierApp({ categories, onAlert, setBadge }: Props) {
         </div>
         );
       })}
+        </>
+      )}
     </div>
   );
 }
