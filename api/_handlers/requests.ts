@@ -34,6 +34,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const data = await store.load();
   if (!data.seeded) await store.seed();
   const fresh = await store.load();
+  // Número bloqueado pelo admin: recusa sem recriar o cadastro —
+  // sem isso, um cliente removido com a sessão ainda aberta no
+  // celular voltaria a existir no primeiro pedido que fizesse.
+  if ((fresh.settings.blockedClientPhones || []).includes(clientWhatsapp)) {
+    return json(res, 403, { ok: false, error: 'Este número não pode acessar o aplicativo. Fale com o administrador.' });
+  }
   const category = fresh.categories.find((c) => c.id === categoryId);
   if (!category) return badRequest(res, 'Categoria não encontrada.');
   if (!categoryVisible(category)) {

@@ -20,6 +20,8 @@ export interface Client {
   name: string;
   phone: string;
   createdAt: string;
+  /** Quantos pedidos o cliente já fez (só o Admin recebe). */
+  requestsCount?: number;
 }
 
 export interface Supplier {
@@ -272,7 +274,7 @@ export const api = {
     }),
 
   adminData: (code: string) =>
-    call<{ ok: boolean; suppliers: Supplier[]; categories: Category[]; planSettings?: PlanSettings }>(
+    call<{ ok: boolean; suppliers: Supplier[]; categories: Category[]; planSettings?: PlanSettings; clients?: (Client & { requestsCount: number })[]; blockedClientPhones?: string[] }>(
       `/api/admin-data?code=${encodeURIComponent(code)}`,
     ),
   /** Admin salva as configurações dos planos (valores, Pix, WhatsApp). */
@@ -313,6 +315,19 @@ export const api = {
     call<{ ok: boolean; accessCode: string; message: string }>('/api/admin-resend', {
       method: 'POST',
       body: JSON.stringify({ code, supplierId }),
+    }),
+  /** Admin remove um cliente: apaga o cadastro e os pedidos dele e
+   *  bloqueia o telefone (não pode mais entrar nem se cadastrar). */
+  adminRemoveClient: (code: string, clientId: string) =>
+    call<{ ok: boolean; phone?: string }>('/api/admin-remove-client', {
+      method: 'POST',
+      body: JSON.stringify({ code, clientId }),
+    }),
+  /** Admin libera um número bloqueado (pode se cadastrar de novo). */
+  adminUnblockClient: (code: string, phone: string) =>
+    call<{ ok: boolean }>('/api/admin-unblock-client', {
+      method: 'POST',
+      body: JSON.stringify({ code, phone }),
     }),
 };
 

@@ -17,6 +17,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   const store = getStore();
   const data = await store.load();
+  // Número bloqueado pelo admin (cliente removido): recusa a entrada
+  // sem criar cadastro novo — a mensagem é amigável e não diz o motivo.
+  if ((data.settings.blockedClientPhones || []).includes(phone)) {
+    return json(res, 403, { ok: false, error: 'Este número não pode acessar o aplicativo. Fale com o administrador.' });
+  }
   const existing = data.clients.find((c) => c.phone === phone);
   if (existing) {
     return json(res, 200, { ok: true, client: existing, isNew: false });

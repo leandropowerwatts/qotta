@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api, brl, waLink, CATEGORY_ICONS } from '../lib/api';
-import type { Category, CategoryIcon, PlanSettings, Supplier } from '../lib/api';
+import { api, brl, fmtPhone, waLink, CATEGORY_ICONS } from '../lib/api';
+import type { Category, CategoryIcon, Client, PlanSettings, Supplier } from '../lib/api';
 import { clearAdminCode, getAdminCode, setAdminCode } from '../lib/local';
 
 interface ApprovedCard {
@@ -87,6 +87,15 @@ export default function AdminApp() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [approved, setApproved] = useState<ApprovedCard | null>(null);
 
+  // Abas do painel: Fornecedores | Clientes | Categorias | Planos.
+  type AdminTab = 'fornecedores' | 'clientes' | 'categorias' | 'planos';
+  const [tab, setTab] = useState<AdminTab>('fornecedores');
+  // Clientes cadastrados (com nº de pedidos) e números bloqueados.
+  const [clients, setClients] = useState<(Client & { requestsCount: number })[]>([]);
+  const [blockedPhones, setBlockedPhones] = useState<string[]>([]);
+  const [removingClient, setRemovingClient] = useState<string | null>(null);
+  const [unblockingPhone, setUnblockingPhone] = useState<string | null>(null);
+
   // Configurações dos planos (valores, chave Pix, WhatsApp do admin).
   const [planSettings, setPlanSettings] = useState<PlanSettings | null>(null);
   const [planForm, setPlanForm] = useState({ basic: '', complete: '', pixKey: '', adminWhatsapp: '', basicPeriod: '1', completePeriod: '1' });
@@ -113,6 +122,14 @@ export default function AdminApp() {
     const data = await api.adminData(adminCode);
     setSuppliers(Array.isArray(data.suppliers) ? data.suppliers : []);
     setCategories(Array.isArray(data.categories) ? data.categories : []);
+    // Clientes mais recentes primeiro; números bloqueados na ordem em
+    // que foram bloqueados.
+    setClients(
+      (Array.isArray(data.clients) ? data.clients : []).sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || ''),
+      ),
+    );
+    setBlockedPhones(Array.isArray(data.blockedClientPhones) ? data.blockedClientPhones : []);
     if (data.planSettings) {
       setPlanSettings(data.planSettings);
       setPlanForm({
@@ -300,6 +317,42 @@ export default function AdminApp() {
     }
   }
 
+  /** Remove um cliente: apaga o cadastro e os pedidos dele e bloqueia
+   *  o telefone — sem o bloqueio, o `client-enter` criaria o cadastro
+   *  de novo com o mesmo número. */
+  async function removeClient(c: Client) {
+    if (!window.confirm('Remover este cliente? Ele não poderá mais entrar com este número.')) return;
+    setError('');
+    setOk('');
+    setRemovingClient(c.id);
+    try {
+      await api.adminRemoveClient(code, c.id);
+      setOk(`Cliente ${c.name} removido — o número ${fmtPhone(c.phone)} foi bloqueado e não poderá mais entrar no aplicativo.`);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui remover o cliente.');
+    } finally {
+      setRemovingClient(null);
+    }
+  }
+
+  /** Libera um número bloqueado: ele pode se cadastrar e entrar de novo. */
+  async function unblockClient(phone: string) {
+    if (!window.confirm(`Liberar o número ${fmtPhone(phone)}? Ele poderá se cadastrar e entrar no aplicativo novamente.`)) return;
+    setError('');
+    setOk('');
+    setUnblockingPhone(phone);
+    try {
+      await api.adminUnblockClient(code, phone);
+      setOk(`Número ${fmtPhone(phone)} liberado — ele pode se cadastrar e entrar no aplicativo novamente.`);
+      await loadData(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não consegui liberar o número.');
+    } finally {
+      setUnblockingPhone(null);
+    }
+  }
+
   async function createCategory(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -407,7 +460,7 @@ export default function AdminApp() {
     <div className="page">
       <div className="card">
         <h2>Painel do administrador</h2>
-        <p className="muted">{pending.length} pendente(s) • {active.length} ativo(s) • {refused.length} recusado(s)</p>
+        <p className="muted">{pending.length} pendente(s) • {active.length} ativo(s) • {refused.length} recusado(s) • {clients.length} cliente(s)</p>
         {paidSuppliers.length > 0 && (
           <p className="small" style={{ marginTop: 6 }}>
             💳 Pagamentos mensais: <b style={{ color: '#065f46' }}>✅ {paidOkCount} em dia</b>
@@ -417,6 +470,26 @@ export default function AdminApp() {
           </p>
         )}
         <button className="linklike" type="button" onClick={logout}>Sair</button>
+      </div>
+
+      <div className="tabs" role="tablist" aria-label="Seções do painel">
+        {([
+          ['fornecedores', `🏪 Fornecedores (${pending.length + active.length})`],
+          ['clientes', `👥 Clientes (${clients.length})`],
+          ['categorias', `🗂️ Categorias (${categories.length})`],
+          ['planos', '💳 Planos e pagamento'],
+        ] as [AdminTab, string][]).map(([t, label]) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            className={tab === t ? 'active' : ''}
+            onClick={() => setTab(t)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {error && <div className="alert alert--err">{error}</div>}
@@ -442,6 +515,7 @@ export default function AdminApp() {
         </div>
       )}
 
+      {tab === 'planos' && (
       <div className="card">
         <h2>💳 Planos e pagamento (Pix)</h2>
         <p className="muted">Defina os valores dos planos pagos, a chave Pix para recebimento e o WhatsApp que recebe os comprovantes. O plano Gratuito não tem valor. O período de cobrança define por quanto tempo vale cada pagamento (1 mês = mensal).</p>
@@ -477,7 +551,10 @@ export default function AdminApp() {
           <button className="btn btn--gold" type="submit" disabled={savingPlans}>{savingPlans ? 'Salvando…' : '💾 Salvar configurações'}</button>
         </form>
       </div>
+      )}
 
+      {tab === 'fornecedores' && (
+      <>
       <div className="card">
         <h2>⏳ Cadastros pendentes</h2>
         {pending.length === 0 && <p className="muted">Nenhum cadastro aguardando aprovação.</p>}
@@ -633,7 +710,69 @@ export default function AdminApp() {
           ))}
         </div>
       )}
+      </>
+      )}
 
+      {tab === 'clientes' && (
+      <>
+      <div className="card">
+        <h2>👥 Clientes ({clients.length})</h2>
+        <p className="muted">Todos os clientes cadastrados, com o WhatsApp de cada um — toque para chamar quando precisar tirar uma dúvida ou resolver um problema.</p>
+        {clients.length === 0 && <p className="muted">Nenhum cliente cadastrado ainda.</p>}
+        {clients.map((c) => (
+          <div key={c.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
+            <b>{c.name}</b>
+            <p className="small muted">
+              📱 {fmtPhone(c.phone)} • cadastrado em {fmtPaidDate(c.createdAt)}
+              <br />{c.requestsCount ?? 0} pedido(s) de orçamento
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <a
+                className="btn btn--ghost btn--sm"
+                href={waLink(c.phone, 'Olá! Aqui é do Qotta — Orçamento Digital.')}
+                target="_blank"
+                rel="noreferrer"
+                style={{ flex: 1, textDecoration: 'none', textAlign: 'center' }}
+              >
+                💬 Chamar no WhatsApp
+              </a>
+              <button
+                className="btn btn--danger btn--sm"
+                type="button"
+                onClick={() => void removeClient(c)}
+                disabled={removingClient === c.id}
+              >
+                {removingClient === c.id ? 'Removendo…' : '🚫 Remover'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="card">
+        <h2>🚫 Números bloqueados ({blockedPhones.length})</h2>
+        <p className="muted">Clientes removidos: esses números não conseguem entrar nem se cadastrar no aplicativo. Desbloqueie para liberar o número de novo.</p>
+        {blockedPhones.length === 0 && <p className="muted">Nenhum número bloqueado.</p>}
+        {blockedPhones.map((phone) => (
+          <div key={phone} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
+            <b>{fmtPhone(phone)}</b>
+            <div style={{ marginTop: 6 }}>
+              <button
+                className="btn btn--ghost btn--sm"
+                type="button"
+                onClick={() => void unblockClient(phone)}
+                disabled={unblockingPhone === phone}
+              >
+                {unblockingPhone === phone ? 'Liberando…' : '✅ Desbloquear'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      </>
+      )}
+
+      {tab === 'categorias' && (
       <div className="card">
         <h2>🗂️ Categorias</h2>
         {categories.map((c) => (
@@ -697,6 +836,7 @@ export default function AdminApp() {
           <button className="btn btn--gold" type="submit">➕ Criar categoria</button>
         </form>
       </div>
+      )}
     </div>
   );
 }

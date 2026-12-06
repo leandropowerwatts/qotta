@@ -158,6 +158,11 @@ export interface AdminSettings {
   failedAttempts: Record<string, { count: number; firstAt: number; lockedUntil?: number }>;
   /** Configurações dos planos (valores, chave Pix, WhatsApp do admin). */
   planSettings?: PlanSettings;
+  /** Telefones de clientes REMOVIDOS pelo admin (só dígitos): o
+   *  `client-enter` recusa esses números — sem a lista, só apagar o
+   *  cadastro não adiantaria, porque o `client-enter` criaria o
+   *  cadastro de novo com o mesmo número. */
+  blockedClientPhones?: string[];
   /** Migrações de dados já executadas (chave → true). Uma migração com
    *  a flag marcada nunca roda de novo — sem isso, um re-seed poderia
    *  desfazer escolhas feitas depois pelo admin. */
@@ -201,6 +206,17 @@ export interface Store {
   deleteSupplier(id: string): Promise<void>;
   /** Remove um pedido por id (e os orçamentos dele, se houver). */
   deleteRequest(id: string): Promise<void>;
+  /**
+   * Remove um cliente por id: apaga o cadastro, os pedidos dele (e os
+   * orçamentos desses pedidos) e coloca o telefone numa lista de
+   * bloqueados — sem o bloqueio, o `client-enter` recriaria o cadastro
+   * com o mesmo número. Devolve o telefone removido, ou null se o
+   * cliente não existir.
+   */
+  removeClient(id: string): Promise<{ phone: string } | null>;
+  /** Tira um telefone da lista de bloqueados (o número pode se
+   *  cadastrar e entrar de novo). */
+  unblockClientPhone(phone: string): Promise<void>;
   /**
    * Cria o cliente se o telefone ainda não existir; se existir,
    * devolve o cliente existente (created: false). Atômico no Postgres
@@ -536,6 +552,25 @@ class MemoryStore implements Store {
     this.data.requests = this.data.requests.filter((r) => r.id !== id);
     this.data.quotes = this.data.quotes.filter((q) => q.requestId !== id);
   }
+  async removeClient(id: string): Promise<{ phone: string } | null> {
+    const client = this.data.clients.find((c) => c.id === id);
+    if (!client) return null;
+    const requestIds = new Set(
+      this.data.requests.filter((r) => r.clientId === id).map((r) => r.id),
+    );
+    this.data.clients = this.data.clients.filter((c) => c.id !== id);
+    this.data.requests = this.data.requests.filter((r) => r.clientId !== id);
+    this.data.quotes = this.data.quotes.filter((q) => !requestIds.has(q.requestId));
+    const blocked = this.data.settings.blockedClientPhones ?? [];
+    if (!blocked.includes(client.phone)) blocked.push(client.phone);
+    this.data.settings.blockedClientPhones = blocked;
+    return { phone: client.phone };
+  }
+  async unblockClientPhone(phone: string): Promise<void> {
+    this.data.settings.blockedClientPhones = (this.data.settings.blockedClientPhones ?? []).filter(
+      (p) => p !== phone,
+    );
+  }
   async createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }> {
     const existing = this.data.clients.find((c) => c.phone === client.phone);
     if (existing) return { client: existing, created: false };
@@ -639,6 +674,33 @@ class FileStore implements Store {
       const data = await this.load();
       data.requests = data.requests.filter((r) => r.id !== id);
       data.quotes = data.quotes.filter((q) => q.requestId !== id);
+      await this.writeRaw(data);
+    });
+  }
+  async removeClient(id: string): Promise<{ phone: string } | null> {
+    return this.locked(async () => {
+      const data = await this.load();
+      const client = data.clients.find((c) => c.id === id);
+      if (!client) return null;
+      const requestIds = new Set(
+        data.requests.filter((r) => r.clientId === id).map((r) => r.id),
+      );
+      data.clients = data.clients.filter((c) => c.id !== id);
+      data.requests = data.requests.filter((r) => r.clientId !== id);
+      data.quotes = data.quotes.filter((q) => !requestIds.has(q.requestId));
+      const blocked = data.settings.blockedClientPhones ?? [];
+      if (!blocked.includes(client.phone)) blocked.push(client.phone);
+      data.settings.blockedClientPhones = blocked;
+      await this.writeRaw(data);
+      return { phone: client.phone };
+    });
+  }
+  async unblockClientPhone(phone: string): Promise<void> {
+    return this.locked(async () => {
+      const data = await this.load();
+      data.settings.blockedClientPhones = (data.settings.blockedClientPhones ?? []).filter(
+        (p) => p !== phone,
+      );
       await this.writeRaw(data);
     });
   }
@@ -821,6 +883,9 @@ class PostgresStore implements Store {
       if (row.key === 'migrations' && row.value) {
         settings.migrations = row.value as Record<string, boolean>;
       }
+      if (row.key === 'blocked-clients' && Array.isArray(row.value)) {
+        settings.blockedClientPhones = row.value as string[];
+      }
     }
     return {
       seeded,
@@ -928,6 +993,8 @@ class PostgresStore implements Store {
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('migrations', ${JSON.stringify(data.settings.migrations ?? null)}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('blocked-clients', ${JSON.stringify(data.settings.blockedClientPhones ?? null)}::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
       await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('seeded', ${JSON.stringify({ done: data.seeded })}::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     });
@@ -949,6 +1016,37 @@ class PostgresStore implements Store {
     await this.withTx(async (client) => {
       await client.sql`DELETE FROM qotta_quotes WHERE request_id = ${id}`;
       await client.sql`DELETE FROM qotta_requests WHERE id = ${id}`;
+    });
+  }
+  async removeClient(id: string): Promise<{ phone: string } | null> {
+    await this.ensure();
+    // Remoção explícita por id (save() é só upsert e nunca apaga
+    // linhas): cliente + pedidos dele + orçamentos desses pedidos,
+    // e o telefone vai para a lista de bloqueados — tudo na mesma
+    // transação, para nunca ficar meio removido.
+    return this.withTx(async (client) => {
+      const found = await client.sql`SELECT phone FROM qotta_clients WHERE id = ${id} LIMIT 1`;
+      if (found.rows.length === 0) return null;
+      const phone = found.rows[0].phone as string;
+      await client.sql`DELETE FROM qotta_quotes WHERE request_id IN (SELECT id FROM qotta_requests WHERE client_id = ${id})`;
+      await client.sql`DELETE FROM qotta_requests WHERE client_id = ${id}`;
+      await client.sql`DELETE FROM qotta_clients WHERE id = ${id}`;
+      const cur = await client.sql`SELECT value FROM qotta_settings WHERE key = 'blocked-clients' LIMIT 1`;
+      const list: string[] = Array.isArray(cur.rows[0]?.value) ? (cur.rows[0].value as string[]) : [];
+      if (!list.includes(phone)) list.push(phone);
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('blocked-clients', ${JSON.stringify(list)}::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      return { phone };
+    });
+  }
+  async unblockClientPhone(phone: string): Promise<void> {
+    await this.ensure();
+    await this.withTx(async (client) => {
+      const cur = await client.sql`SELECT value FROM qotta_settings WHERE key = 'blocked-clients' LIMIT 1`;
+      const list: string[] = Array.isArray(cur.rows[0]?.value) ? (cur.rows[0].value as string[]) : [];
+      const next = list.filter((p) => p !== phone);
+      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('blocked-clients', ${JSON.stringify(next)}::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     });
   }
   async createClientIfMissing(client: Client): Promise<{ client: Client; created: boolean }> {
