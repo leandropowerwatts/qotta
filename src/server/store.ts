@@ -214,12 +214,13 @@ export interface Store {
   deleteRequest(id: string): Promise<void>;
   /**
    * Remove um cliente por id: apaga o cadastro, os pedidos dele (e os
-   * orçamentos desses pedidos) e coloca o telefone numa lista de
-   * bloqueados — sem o bloqueio, o `client-enter` recriaria o cadastro
-   * com o mesmo número. Devolve o telefone removido, ou null se o
-   * cliente não existir.
+   * orçamentos desses pedidos). Com `block: true`, coloca o telefone
+   * numa lista de bloqueados — sem o bloqueio, o `client-enter`
+   * recriaria o cadastro com o mesmo número. Com `block: false`, o
+   * número NÃO é bloqueado e pode se cadastrar de novo depois.
+   * Devolve o telefone removido, ou null se o cliente não existir.
    */
-  removeClient(id: string): Promise<{ phone: string } | null>;
+  removeClient(id: string, block: boolean): Promise<{ phone: string } | null>;
   /** Tira um telefone da lista de bloqueados (o número pode se
    *  cadastrar e entrar de novo). */
   unblockClientPhone(phone: string): Promise<void>;
@@ -558,7 +559,7 @@ class MemoryStore implements Store {
     this.data.requests = this.data.requests.filter((r) => r.id !== id);
     this.data.quotes = this.data.quotes.filter((q) => q.requestId !== id);
   }
-  async removeClient(id: string): Promise<{ phone: string } | null> {
+  async removeClient(id: string, block: boolean): Promise<{ phone: string } | null> {
     const client = this.data.clients.find((c) => c.id === id);
     if (!client) return null;
     const requestIds = new Set(
@@ -567,9 +568,11 @@ class MemoryStore implements Store {
     this.data.clients = this.data.clients.filter((c) => c.id !== id);
     this.data.requests = this.data.requests.filter((r) => r.clientId !== id);
     this.data.quotes = this.data.quotes.filter((q) => !requestIds.has(q.requestId));
-    const blocked = this.data.settings.blockedClientPhones ?? [];
-    if (!blocked.includes(client.phone)) blocked.push(client.phone);
-    this.data.settings.blockedClientPhones = blocked;
+    if (block) {
+      const blocked = this.data.settings.blockedClientPhones ?? [];
+      if (!blocked.includes(client.phone)) blocked.push(client.phone);
+      this.data.settings.blockedClientPhones = blocked;
+    }
     return { phone: client.phone };
   }
   async unblockClientPhone(phone: string): Promise<void> {
@@ -683,7 +686,7 @@ class FileStore implements Store {
       await this.writeRaw(data);
     });
   }
-  async removeClient(id: string): Promise<{ phone: string } | null> {
+  async removeClient(id: string, block: boolean): Promise<{ phone: string } | null> {
     return this.locked(async () => {
       const data = await this.load();
       const client = data.clients.find((c) => c.id === id);
@@ -694,9 +697,11 @@ class FileStore implements Store {
       data.clients = data.clients.filter((c) => c.id !== id);
       data.requests = data.requests.filter((r) => r.clientId !== id);
       data.quotes = data.quotes.filter((q) => !requestIds.has(q.requestId));
-      const blocked = data.settings.blockedClientPhones ?? [];
-      if (!blocked.includes(client.phone)) blocked.push(client.phone);
-      data.settings.blockedClientPhones = blocked;
+      if (block) {
+        const blocked = data.settings.blockedClientPhones ?? [];
+        if (!blocked.includes(client.phone)) blocked.push(client.phone);
+        data.settings.blockedClientPhones = blocked;
+      }
       await this.writeRaw(data);
       return { phone: client.phone };
     });
@@ -1024,12 +1029,14 @@ class PostgresStore implements Store {
       await client.sql`DELETE FROM qotta_requests WHERE id = ${id}`;
     });
   }
-  async removeClient(id: string): Promise<{ phone: string } | null> {
+  async removeClient(id: string, block: boolean): Promise<{ phone: string } | null> {
     await this.ensure();
     // Remoção explícita por id (save() é só upsert e nunca apaga
-    // linhas): cliente + pedidos dele + orçamentos desses pedidos,
-    // e o telefone vai para a lista de bloqueados — tudo na mesma
-    // transação, para nunca ficar meio removido.
+    // linhas): cliente + pedidos dele + orçamentos desses pedidos.
+    // Com block: true, o telefone vai para a lista de bloqueados —
+    // tudo na mesma transação, para nunca ficar meio removido.
+    // Com block: false, o número NÃO é bloqueado e pode se cadastrar
+    // de novo depois (ex.: cadastro de teste).
     return this.withTx(async (client) => {
       const found = await client.sql`SELECT phone FROM qotta_clients WHERE id = ${id} LIMIT 1`;
       if (found.rows.length === 0) return null;
@@ -1037,11 +1044,13 @@ class PostgresStore implements Store {
       await client.sql`DELETE FROM qotta_quotes WHERE request_id IN (SELECT id FROM qotta_requests WHERE client_id = ${id})`;
       await client.sql`DELETE FROM qotta_requests WHERE client_id = ${id}`;
       await client.sql`DELETE FROM qotta_clients WHERE id = ${id}`;
-      const cur = await client.sql`SELECT value FROM qotta_settings WHERE key = 'blocked-clients' LIMIT 1`;
-      const list: string[] = Array.isArray(cur.rows[0]?.value) ? (cur.rows[0].value as string[]) : [];
-      if (!list.includes(phone)) list.push(phone);
-      await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('blocked-clients', ${JSON.stringify(list)}::jsonb)
-        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      if (block) {
+        const cur = await client.sql`SELECT value FROM qotta_settings WHERE key = 'blocked-clients' LIMIT 1`;
+        const list: string[] = Array.isArray(cur.rows[0]?.value) ? (cur.rows[0].value as string[]) : [];
+        if (!list.includes(phone)) list.push(phone);
+        await client.sql`INSERT INTO qotta_settings (key,value) VALUES ('blocked-clients', ${JSON.stringify(list)}::jsonb)
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      }
       return { phone };
     });
   }

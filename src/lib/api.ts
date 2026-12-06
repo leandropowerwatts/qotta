@@ -316,12 +316,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ code, supplierId }),
     }),
-  /** Admin remove um cliente: apaga o cadastro e os pedidos dele e
-   *  bloqueia o telefone (não pode mais entrar nem se cadastrar). */
-  adminRemoveClient: (code: string, clientId: string) =>
-    call<{ ok: boolean; phone?: string }>('/api/admin-remove-client', {
+  /** Admin remove um cliente: apaga o cadastro e os pedidos dele.
+   *  Com block: true, bloqueia o telefone (não pode mais entrar nem
+   *  se cadastrar). Com block: false ("só excluir"), o número NÃO é
+   *  bloqueado e pode se cadastrar de novo depois. */
+  adminRemoveClient: (code: string, clientId: string, block: boolean) =>
+    call<{ ok: boolean; phone?: string; blocked?: boolean }>('/api/admin-remove-client', {
       method: 'POST',
-      body: JSON.stringify({ code, clientId }),
+      body: JSON.stringify({ code, clientId, block }),
     }),
   /** Admin libera um número bloqueado (pode se cadastrar de novo). */
   adminUnblockClient: (code: string, phone: string) =>

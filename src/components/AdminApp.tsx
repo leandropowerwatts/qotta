@@ -97,6 +97,9 @@ export default function AdminApp() {
   const [clients, setClients] = useState<(Client & { requestsCount: number })[]>([]);
   const [blockedPhones, setBlockedPhones] = useState<string[]>([]);
   const [removingClient, setRemovingClient] = useState<string | null>(null);
+  // Cliente com a escolha de remoção aberta: "só excluir" ou
+  // "excluir e bloquear".
+  const [removingClientChoice, setRemovingClientChoice] = useState<(Client & { requestsCount: number }) | null>(null);
   const [unblockingPhone, setUnblockingPhone] = useState<string | null>(null);
 
   // Configurações dos planos (valores, chave Pix, WhatsApp do admin).
@@ -320,17 +323,31 @@ export default function AdminApp() {
     }
   }
 
-  /** Remove um cliente: apaga o cadastro e os pedidos dele e bloqueia
-   *  o telefone — sem o bloqueio, o `client-enter` criaria o cadastro
-   *  de novo com o mesmo número. */
-  async function removeClient(c: Client) {
-    if (!window.confirm('Remover este cliente? Ele não poderá mais entrar com este número.')) return;
+  /** Abre a escolha de remoção de um cliente: "só excluir" (o número
+   *  pode se cadastrar de novo depois) ou "excluir e bloquear" (o
+   *  número não entra mais até ser desbloqueado). */
+  function removeClient(c: Client & { requestsCount: number }) {
+    setError('');
+    setOk('');
+    setRemovingClientChoice(c);
+  }
+
+  /** Executa a remoção escolhida: apaga o cadastro e os pedidos do
+   *  cliente; com block: true, bloqueia o telefone também. */
+  async function confirmRemoveClient(block: boolean) {
+    const c = removingClientChoice;
+    if (!c) return;
     setError('');
     setOk('');
     setRemovingClient(c.id);
     try {
-      await api.adminRemoveClient(code, c.id);
-      setOk(`Cliente ${c.name} removido — o número ${fmtPhone(c.phone)} foi bloqueado e não poderá mais entrar no aplicativo.`);
+      await api.adminRemoveClient(code, c.id, block);
+      setOk(
+        block
+          ? `Cliente ${c.name} removido — o número ${fmtPhone(c.phone)} foi bloqueado e não poderá mais entrar no aplicativo.`
+          : `Cliente ${c.name} removido — o número ${fmtPhone(c.phone)} NÃO foi bloqueado e pode se cadastrar novamente.`,
+      );
+      setRemovingClientChoice(null);
       await loadData(code);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não consegui remover o cliente.');
@@ -721,6 +738,40 @@ export default function AdminApp() {
       <div className="card">
         <h2>👥 Clientes ({clients.length})</h2>
         <p className="muted">Todos os clientes cadastrados, com o WhatsApp de cada um — toque para chamar quando precisar tirar uma dúvida ou resolver um problema.</p>
+        {removingClientChoice && (
+          <div className="card" style={{ border: '2px solid var(--danger, #b91c1c)', marginTop: 10 }}>
+            <b>Remover {removingClientChoice.name} ({fmtPhone(removingClientChoice.phone)})?</b>
+            <p className="small muted">O cadastro e os pedidos do cliente serão apagados. Escolha o que acontece com o número:</p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                className="btn btn--ghost"
+                type="button"
+                onClick={() => void confirmRemoveClient(false)}
+                disabled={removingClient !== null}
+              >
+                {removingClient === removingClientChoice.id ? 'Removendo…' : '🗑️ Só excluir'}
+              </button>
+              <p className="small muted" style={{ margin: 0 }}>Só apaga o cadastro — o número NÃO é bloqueado e pode se cadastrar novamente depois.</p>
+              <button
+                className="btn btn--danger"
+                type="button"
+                onClick={() => void confirmRemoveClient(true)}
+                disabled={removingClient !== null}
+              >
+                {removingClient === removingClientChoice.id ? 'Removendo…' : '🚫 Excluir e bloquear'}
+              </button>
+              <p className="small muted" style={{ margin: 0 }}>Apaga o cadastro E bloqueia o número — ele não consegue mais entrar nem se cadastrar até ser desbloqueado.</p>
+              <button
+                className="btn btn--ghost btn--sm"
+                type="button"
+                onClick={() => setRemovingClientChoice(null)}
+                disabled={removingClient !== null}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
         {clients.length === 0 && <p className="muted">Nenhum cliente cadastrado ainda.</p>}
         {clients.map((c) => (
           <div key={c.id} style={{ borderTop: '1px solid var(--line)', paddingTop: 10, marginTop: 10 }}>
