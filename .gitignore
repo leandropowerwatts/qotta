@@ -1,6 +1,11 @@
 node_modules
 dist
 .vercel
+# Ícones PNG do PWA: são gerados no build a partir dos .b64 versionados
+# (o envio via conector não aceita binário) — nunca versionar os PNGs.
+public/icon-192.png
+public/icon-512.png
+public/icon-maskable-512.png
 .env
 .env.*
 !.env.example

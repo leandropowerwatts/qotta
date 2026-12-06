@@ -6,6 +6,7 @@ import { LOGO_QOTTA, HERO_QOTTA } from './assets/brandImages';
 import ClientApp from './components/ClientApp';
 import SupplierApp from './components/SupplierApp';
 import AdminApp from './components/AdminApp';
+import InstallBanner from './components/InstallBanner';
 
 type Tab = 'inicio' | 'cliente' | 'fornecedor' | 'admin';
 
@@ -227,6 +228,8 @@ export default function App() {
         />
       )}
       {tab === 'admin' && <AdminApp />}
+
+      <InstallBanner />
 
       <nav className="tabbar" aria-label="Navegação principal">
         <button type="button" className={tab === 'inicio' ? 'active' : ''} onClick={() => goTo('inicio')}>
