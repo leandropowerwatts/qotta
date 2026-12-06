@@ -36,8 +36,13 @@ function isIOS(): boolean {
 
 /**
  * Banner "Baixar aplicativo": aparece UMA ÚNICA VEZ por aparelho.
- * - Android/Chrome: usa o beforeinstallprompt do navegador; o botão
- *   dispara o prompt nativo de instalação.
+ * - Mostra na primeira visita após um curto atraso, INDEPENDENTE do
+ *   navegador disparar o evento beforeinstallprompt (o Chrome pode
+ *   demorar ou nem disparar esse evento na primeira visita).
+ * - Android/Chrome: se o prompt nativo estiver disponível, o botão
+ *   dispara o prompt de instalação; senão, mostra a instrução de
+ *   instalação manual (menu do navegador → "Instalar aplicativo" /
+ *   "Adicionar à tela inicial"). O botão sempre faz algo útil.
  * - iPhone/Safari: não há prompt nativo; mostra a instrução de instalar
  *   por Compartilhar → Adicionar à Tela de Início.
  * Depois de fechar ou de instalar, nunca mais aparece (localStorage).
@@ -45,6 +50,7 @@ function isIOS(): boolean {
  */
 export default function InstallBanner() {
   const [visible, setVisible] = useState(false);
+  const [showSteps, setShowSteps] = useState(false);
   const deferredPrompt = useRef<BeforeInstallPromptEvent | null>(null);
   const timer = useRef<number | null>(null);
   const ios = isIOS();
@@ -73,8 +79,9 @@ export default function InstallBanner() {
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
 
-    // iPhone não dispara beforeinstallprompt: mostra a instrução.
-    if (ios) showSoon();
+    // Mostra na primeira visita mesmo sem o beforeinstallprompt:
+    // o Chrome pode demorar ou nem disparar o evento de primeira.
+    showSoon();
 
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
@@ -107,11 +114,14 @@ export default function InstallBanner() {
       setVisible(false);
       return;
     }
-    // Sem prompt nativo (ex.: iPhone): só fecha — a instrução já foi lida.
-    dismiss();
+    // Sem prompt nativo disponível: mostra a instalação manual em vez
+    // de fechar — o botão sempre faz alguma coisa útil.
+    setShowSteps(true);
   }
 
   if (!visible) return null;
+
+  const showInstructions = ios || showSteps;
 
   return (
     <div className="install-banner" role="dialog" aria-label="Baixar o aplicativo Qotta">
@@ -122,13 +132,23 @@ export default function InstallBanner() {
           <span>
             Toque em <b>Compartilhar</b> e depois em <b>Adicionar à Tela de Início</b> para instalar.
           </span>
+        ) : showSteps ? (
+          <span>
+            No menu do navegador (⋮), toque em <b>Instalar aplicativo</b> ou <b>Adicionar à tela inicial</b>.
+          </span>
         ) : (
           <span>Instale no seu celular e peça orçamentos sem abrir o navegador.</span>
         )}
       </div>
-      <button type="button" className="btn btn--gold btn--sm install-banner-install" onClick={install}>
-        {ios ? 'Entendi' : 'Baixar aplicativo'}
-      </button>
+      {showInstructions ? (
+        <button type="button" className="btn btn--gold btn--sm install-banner-install" onClick={dismiss}>
+          Entendi
+        </button>
+      ) : (
+        <button type="button" className="btn btn--gold btn--sm install-banner-install" onClick={install}>
+          Baixar aplicativo
+        </button>
+      )}
       <button type="button" className="install-banner-close" onClick={dismiss} aria-label="Fechar">
         ✕
       </button>
